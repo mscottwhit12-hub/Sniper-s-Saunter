@@ -23,9 +23,9 @@ K = 32            # keys per cycle
 PHASE = dict(LH=0.00, LF=0.25, RH=0.50, RF=0.75)   # lateral-sequence walk; phase 0 = touchdown
 EXC = STRIDE * DUTY                                  # paw travel during stance
 FRONT_Z, HIND_Z = 0.128, -0.141                      # neutral paw positions (under shoulder / hip)
-FRONT_X, HIND_X = 0.022, 0.026                       # paws just inside the shoulders/hips: legs stay parallel (front video)
-NECK_PITCH = [20, 14, 9, 5]                            # neck reaches forward, head carried at shoulder height
-HEAD_PITCH = 3                                       # head world pitch (+ = nose down)
+FRONT_X, HIND_X = 0.030, 0.027                       # front paws under the outer edges of the chest, legs parallel (front video)
+NECK_PITCH = [14, 13, 11, 6]                           # neck reaches forward; bend spread evenly so the withers and nape do not fold
+HEAD_PITCH = 10                                      # head world pitch (+ = nose down)
 PAW_Y_F, PAW_Y_H = 0.012, 0.012
 LIFT_F, LIFT_H = 0.028, 0.016                        # wrist / hock lift in swing (m)
 FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
@@ -222,14 +222,26 @@ for leg, v in REACH.items():
     if v > -0.002: print("WARNING reach", leg, round(v, 4))
 
 curves = []
+def continuous_euler(Rs):
+    """Euler (deg) per frame with no branch flips: of the two equivalent (x, y, z) / (180-x, y+180, z+180)
+    solutions, take the one nearest the previous frame, then unwrap 360s (a flip near x = 90 makes the keys spike)."""
+    out = []
+    for R in Rs:
+        e = np.array(R_to_euler(R), float); alt = np.array([180 - e[0], e[1] + 180, e[2] + 180])
+        if out:
+            p = out[-1]; d = lambda q: np.abs((q - p + 180) % 360 - 180).sum()
+            if d(alt) < d(e): e = alt
+            e = p + (e - p + 180) % 360 - 180
+        out.append(e)
+    return np.array(out)
+
 def add_curve(bone, prop, vals):
     vals = np.asarray(vals, float)
     if np.ptp(vals) < 1e-4 and abs(vals[0]) < 1e-4: return
     keys = cyclic_keys(times, vals, T)
     curves.append(dict(bone=bone, prop=prop, k=[round(float(x), 6) for x in keys.flatten()]))
 for i, n in enumerate(names):
-    E = np.array([R_to_euler(Lk[i]) for Lk in locals_])
-    E = np.degrees(np.unwrap(np.radians(E), axis=0))
+    E = continuous_euler([Lk[i] for Lk in locals_])
     # every bone gets keys (even constant ones): the Animator then resets the whole pose each frame,
     # which the physics layer and the in-game pose editor rely on
     for c, ax in enumerate("xyz"):      # Unity wants all three Euler channels on an animated bone

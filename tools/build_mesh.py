@@ -115,7 +115,7 @@ for pr in prims:
     wt = np.exp(-np.maximum(d, 0) / pr["tau"])
     if len(pr["bind"]) == 1: W[:, idx[pr["bind"][0]]] += wt
     else:
-        cw = chain_weights(verts, pr["bind"], .014 if pr["torso"] else .010)
+        cw = chain_weights(verts, pr["bind"], pr.get("sigma") or (.014 if pr["torso"] else .010))
         for i, b in enumerate(pr["bind"]): W[:, idx[b]] += wt * cw[:, i]
 
 # ---------------- coat (Sniper: light ginger tabby, white bib/belly/legs) ----------------
@@ -123,7 +123,7 @@ GINGER = np.array([.86, .55, .29]); STRIPE = np.array([.70, .38, .16]); CREAM = 
 WHITE = np.array([.96, .94, .90]); PINK = np.array([.90, .56, .58]); EARPINK = np.array([.97, .76, .72])
 def coat(p):
     x, y, z = p; ax = abs(x)
-    if z > .262 and y > .268 and ax < .009: return PINK                     # nose leather
+    if z > .266 and y > .268 and ax < .008: return PINK                     # nose leather
     muzzle = z > .236 and y < .277 and ax < .026
     chin = z > .2 and y < .262
     bib = z > .09 and z < .235 and y < .212 + (z - .09) * .40 and ax < .035 - (y - .2) * .2   # underside of the neck only

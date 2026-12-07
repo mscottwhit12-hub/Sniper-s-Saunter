@@ -1,6 +1,6 @@
 // In-game pose editor (web build). Press E.
-// Pause and scrub the walk, click a coloured dot to pick a bone, drag (left mouse) to rotate it or use the
-// X/Y/Z sliders. Each change is a key at the current time; keys blend smoothly around the loop.
+// Pause and scrub the walk, click a coloured dot to pick a bone, drag (left mouse) to rotate or move it
+// (Rotate / Move toggle) or use the sliders. The Physics section tunes the spring layer live. Each change is a key at the current time; keys blend smoothly around the loop.
 // "Download corrections" saves sniper_corrections.json for Claude, who bakes it into walk.json.
 // Corrections are layered on top of the hand-keyed clip (before the physics layer) and kept in the browser.
 using System;
@@ -11,16 +11,27 @@ using UnityEngine;
 
 namespace Sniper
 {
-    [Serializable] public class CorrectionBone { public string bone; public float[] k; }   // k = [t, x, y, z, ...]
+    [Serializable] public class CorrectionBone { public string bone; public float[] k; }   // v2: k = [t, rx, ry, rz, px, py, pz, ...] (deg, metres)
+    [Serializable]
+    public class PhysicsTuning
+    {
+        public bool simulate = true, spineWave = true, legLock = true;
+        public float spineStrength = 1f, spineLag = 1f, spineDamping = 0.45f, waveYaw = 1f, wavePitch = 0.6f, waveRoll = 0.9f;
+        public float tailFlop = 1f, tailDamping = 0.8f, earStiffness = 900f, earDamping = 0.45f, bellyStiffness = 400f, bellyDamping = 0.4f;
+        public float headSteady = 0.12f, headSmooth = 0.08f;
+        public bool changed;   // false = leave walk.json physics alone when baking
+        public float[] spineStiffness, spineGain, tailStiffness;   // resulting absolute values (for the bake)
+    }
     [Serializable] public class OverlaySettings { public bool on; public float opacity = 0.45f, cycle = 1.30f, offset, x, y, scale = 1f; }
     [Serializable]
     public class CorrectionFile
     {
-        public string format = "sniper-corrections-1";
+        public string format = "sniper-corrections-2";
         public string clip = "walk";
         public float period;
         public string saved;
         public OverlaySettings overlay = new OverlaySettings();
+        public PhysicsTuning physics = new PhysicsTuning();
         public List<CorrectionBone> bones = new List<CorrectionBone>();
     }
 
@@ -42,7 +53,11 @@ namespace Sniper
         public Camera cam;
         public OverlaySettings overlay = new OverlaySettings();
 
-        struct Key { public float t; public Vector3 e; }
+        struct Key { public float t; public Vector3 e, p; }   // rotation offset (deg), position offset (parent-local metres)
+        public PhysicsTuning tuning = new PhysicsTuning();
+        PhysicsTuning authored; WalkPhysics phys;
+        bool moveMode, showPhysics = true; Vector2 scroll;
+        readonly Dictionary<string, Vector3> posBase = new Dictionary<string, Vector3>(), posWritten = new Dictionary<string, Vector3>();
         readonly Dictionary<string, List<Key>> keys = new Dictionary<string, List<Key>>();
         readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
         readonly Dictionary<string, Quaternion> animated = new Dictionary<string, Quaternion>();
@@ -83,7 +98,11 @@ namespace Sniper
                 period = anim.runtimeAnimatorController.animationClips[0].length;
             foreach (var t in GetComponentsInChildren<Transform>(true)) bones[t.name] = t;
             if (white == null) { white = new Texture2D(1, 1); white.SetPixel(0, 0, Color.white); white.Apply(); }
+            phys = GetComponent<WalkPhysics>();
+            if (phys != null)
+            { authored = ReadPhysics(); tuning = ReadPhysics(); }
             Load();
+            ApplyPhysics();
         }
 
         // ---------------------------------------------------------------- apply (after Animator, before physics)
@@ -108,15 +127,32 @@ namespace Sniper
             foreach (var kv in keys)
             {
                 if (kv.Value.Count == 0 || !bones.TryGetValue(kv.Key, out var tr)) continue;
-                tr.localRotation = tr.localRotation * Quaternion.Euler(Eval(kv.Value, t));
+                Eval(kv.Value, t, out var er, out var ep);
+                tr.localRotation = tr.localRotation * Quaternion.Euler(er);
+                bool hasPos = false; foreach (var k in kv.Value) if (k.p != Vector3.zero) { hasPos = true; break; }
+                if (hasPos || posWritten.ContainsKey(kv.Key)) WritePos(kv.Key, tr, ep);
             }
+            // bones whose keys were cleared: put them back where they were
+            if (posWritten.Count > 0)
+                foreach (var b in new List<string>(posWritten.Keys))
+                    if ((!keys.TryGetValue(b, out var ks) || ks.Count == 0) && bones.TryGetValue(b, out var tr)) { tr.localPosition = BasePos(b, tr); posWritten.Remove(b); posBase.Remove(b); }
         }
+
+        // Only a few bones have animated positions; the rest keep whatever was last written. So remember each
+        // bone's own base position, and refresh it whenever the Animator has written a new one.
+        Vector3 BasePos(string b, Transform tr)
+        {
+            var cur = tr.localPosition;
+            if (!posBase.TryGetValue(b, out var bp) || !posWritten.TryGetValue(b, out var w) || (cur - w).sqrMagnitude > 1e-14f) { posBase[b] = cur; return cur; }
+            return bp;
+        }
+        void WritePos(string b, Transform tr, Vector3 off) { var v = BasePos(b, tr) + off; tr.localPosition = v; posWritten[b] = v; }
 
         bool IsBone(Transform t) { for (var p = t.parent; p != null; p = p.parent) if (p.name == "Armature") return true; return false; }
 
-        Vector3 Eval(List<Key> ks, float t)
+        void Eval(List<Key> ks, float t, out Vector3 e, out Vector3 p)
         {
-            if (ks.Count == 1) return ks[0].e;
+            if (ks.Count == 1) { e = ks[0].e; p = ks[0].p; return; }
             // smooth (ease in/out) blend between neighbouring keys, wrapping around the loop
             int n = ks.Count; int i1 = 0;
             while (i1 < n && ks[i1].t <= t) i1++;
@@ -125,20 +161,27 @@ namespace Sniper
             float span = t1 - t0; if (span <= 0f) span += period;
             float u = t - t0; if (u < 0f) u += period;
             float s = Mathf.Clamp01(u / Mathf.Max(1e-4f, span)); s = s * s * (3f - 2f * s);
-            return Vector3.Lerp(ks[i0].e, ks[i1].e, s);
+            e = Vector3.Lerp(ks[i0].e, ks[i1].e, s); p = Vector3.Lerp(ks[i0].p, ks[i1].p, s);
         }
 
         Vector3 CurrentOffset(string bone)
         {
-            return keys.TryGetValue(bone, out var ks) && ks.Count > 0 ? Eval(ks, ClipTime) : Vector3.zero;
+            if (!keys.TryGetValue(bone, out var ks) || ks.Count == 0) return Vector3.zero;
+            Eval(ks, ClipTime, out var e, out _); return e;
+        }
+        Vector3 CurrentMove(string bone)
+        {
+            if (!keys.TryGetValue(bone, out var ks) || ks.Count == 0) return Vector3.zero;
+            Eval(ks, ClipTime, out _, out var p); return p;
         }
 
-        void SetKey(string bone, Vector3 e)
+        void SetKey(string bone, Vector3 e) => SetKey(bone, e, CurrentMove(bone));
+        void SetKey(string bone, Vector3 e, Vector3 p)
         {
             if (!keys.TryGetValue(bone, out var ks)) keys[bone] = ks = new List<Key>();
             float tol = 0.5f / 30f;
             int found = ks.FindIndex(k => Mathf.Abs(k.t - editTime) < tol);
-            var key = new Key { t = editTime, e = Wrap(e) };
+            var key = new Key { t = editTime, e = Wrap(e), p = p };
             if (found >= 0) ks[found] = key; else { ks.Add(key); ks.Sort((a, b) => a.t.CompareTo(b.t)); }
             Save();
         }
@@ -148,11 +191,24 @@ namespace Sniper
         CorrectionFile ToFile()
         {
             var f = new CorrectionFile { period = period, saved = DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture), overlay = overlay };
+            if (phys != null)
+            {
+                tuning.changed = PhysicsChanged();
+                tuning.spineStiffness = (float[])phys.spineStiffness.Clone(); tuning.spineGain = (float[])phys.spineGain.Clone(); tuning.tailStiffness = (float[])phys.tailStiffness.Clone();
+                float lag2 = Mathf.Max(0.05f, tuning.spineLag * tuning.spineLag), flop2 = Mathf.Max(0.05f, tuning.tailFlop * tuning.tailFlop);
+                for (int i = 0; i < tuning.spineStiffness.Length; i++) { tuning.spineStiffness[i] /= lag2; tuning.spineGain[i] *= tuning.spineStrength; }
+                for (int i = 0; i < tuning.tailStiffness.Length; i++) tuning.tailStiffness[i] /= flop2;
+                f.physics = tuning;
+            }
             foreach (var kv in keys)
             {
                 if (kv.Value.Count == 0) continue;
-                var arr = new float[kv.Value.Count * 4];
-                for (int i = 0; i < kv.Value.Count; i++) { var k = kv.Value[i]; arr[i * 4] = k.t; arr[i * 4 + 1] = k.e.x; arr[i * 4 + 2] = k.e.y; arr[i * 4 + 3] = k.e.z; }
+                var arr = new float[kv.Value.Count * 7];
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    var k = kv.Value[i]; int o = i * 7;
+                    arr[o] = k.t; arr[o + 1] = k.e.x; arr[o + 2] = k.e.y; arr[o + 3] = k.e.z; arr[o + 4] = k.p.x; arr[o + 5] = k.p.y; arr[o + 6] = k.p.z;
+                }
                 f.bones.Add(new CorrectionBone { bone = kv.Key, k = arr });
             }
             return f;
@@ -168,12 +224,14 @@ namespace Sniper
                 keys.Clear();
                 foreach (var b in f.bones)
                 {
-                    var ks = new List<Key>();
-                    for (int i = 0; i + 3 < b.k.Length; i += 4) ks.Add(new Key { t = b.k[i], e = new Vector3(b.k[i + 1], b.k[i + 2], b.k[i + 3]) });
+                    var ks = new List<Key>(); int st = f.format == "sniper-corrections-1" ? 4 : 7;
+                    for (int i = 0; i + st - 1 < b.k.Length; i += st)
+                        ks.Add(new Key { t = b.k[i], e = new Vector3(b.k[i + 1], b.k[i + 2], b.k[i + 3]), p = st == 7 ? new Vector3(b.k[i + 4], b.k[i + 5], b.k[i + 6]) : Vector3.zero });
                     ks.Sort((a, c) => a.t.CompareTo(c.t));
                     keys[b.bone] = ks;
                 }
                 if (f.overlay != null) overlay = f.overlay;
+                if (f.physics != null && f.physics.changed && phys != null) tuning = f.physics;
             }
             catch (Exception e) { Debug.LogWarning("Could not load saved corrections: " + e.Message); }
         }
@@ -218,7 +276,8 @@ namespace Sniper
                 else if (e.type == EventType.MouseDrag && e.button == 0 && dragging && selected != null)
                 {
                     var d = e.mousePosition - lastMouse; lastMouse = e.mousePosition;
-                    DragRotate(selected, d);
+                    bool move = moveMode ^ e.shift;   // Shift = the other mode
+                    if (move) DragMove(selected, d); else DragRotate(selected, d);
                     e.Use();
                 }
             }
@@ -228,8 +287,9 @@ namespace Sniper
             var oldMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.TRS(new Vector3(panel.x, panel.y, 0), Quaternion.identity, new Vector3(ui, ui, 1));
             GUILayout.BeginArea(new Rect(0, 0, 320, panel.height / ui), GUI.skin.box);
+            scroll = GUILayout.BeginScrollView(scroll);
             GUILayout.Label("<b>Pose editor</b>  (E to close)", Rich());
-            GUILayout.Label("Click a dot to pick a bone. Drag with the left mouse to rotate it, or use the sliders. Every change is keyed at the current time.", Small());
+            GUILayout.Label("Click a dot to pick a bone. Drag with the left mouse to rotate or move it (Shift = the other one), or use the sliders. Every change is keyed at the current time.", Small());
 
             GUILayout.Space(4);
             GUILayout.BeginHorizontal();
@@ -249,11 +309,20 @@ namespace Sniper
             if (selected == null) GUILayout.Label("No bone selected.");
             else
             {
-                GUILayout.Label("<b>" + selected + "</b>  offset at this time (deg)", Rich());
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("<b>" + selected + "</b>", Rich(), GUILayout.Width(120));
+                if (GUILayout.Toggle(!moveMode, " Rotate", GUI.skin.button)) moveMode = false;
+                if (GUILayout.Toggle(moveMode, " Move", GUI.skin.button)) moveMode = true;
+                GUILayout.EndHorizontal();
+                GUILayout.Label("Rotation offset at this time (deg)", Small());
                 var cur = CurrentOffset(selected);
                 var nx = Slider("X (nod / bend)", cur.x); var ny = Slider("Y (turn)", cur.y); var nz = Slider("Z (tilt)", cur.z);
                 var nv = new Vector3(nx, ny, nz);
                 if ((nv - cur).sqrMagnitude > 1e-6f) { editPlaying = false; SetKey(selected, nv); }
+                GUILayout.Label("Move offset at this time (mm, parent space: X side, Y up, Z forward)", Small());
+                var cm = CurrentMove(selected) * 1000f;
+                var nm = new Vector3(Slider("X (side)", cm.x, -40f, 40f), Slider("Y (up)", cm.y, -40f, 40f), Slider("Z (fwd)", cm.z, -40f, 40f));
+                if ((nm - cm).sqrMagnitude > 1e-4f) { editPlaying = false; SetKey(selected, CurrentOffset(selected), nm / 1000f); }
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Key here")) { editPlaying = false; SetKey(selected, cur); }
                 if (GUILayout.Button("Delete key")) DeleteKey(selected);
@@ -274,13 +343,18 @@ namespace Sniper
             if (GUILayout.Button("Remember overlay settings")) { Save(); status = "Overlay settings saved"; }
 
             GUILayout.Space(8);
+            showPhysics = GUILayout.Toggle(showPhysics, " Physics strength (live, saved with corrections)");
+            if (showPhysics && phys != null) PhysicsUI();
+
+            GUILayout.Space(8);
             GUILayout.Label("<b>Send to Claude</b>  (" + KeyCount() + " keys on " + keys.Count + " bones)", Rich());
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Download corrections", GUILayout.Height(30))) { Save(); SniperDownload("sniper_corrections.json", JsonUtility.ToJson(ToFile(), true)); status = "Downloaded sniper_corrections.json"; }
             if (GUILayout.Button("Copy", GUILayout.Height(30), GUILayout.Width(60))) { SniperCopy(JsonUtility.ToJson(ToFile(), true)); status = "Copied to clipboard"; }
             GUILayout.EndHorizontal();
-            if (GUILayout.Button("Reset all corrections")) { keys.Clear(); Save(); status = "Cleared"; }
+            if (GUILayout.Button("Reset all corrections")) { keys.Clear(); if (authored != null) { tuning = Strip(authored); ApplyPhysics(); } Save(); status = "Cleared"; }
             if (status.Length > 0) GUILayout.Label(status, Small());
+            GUILayout.EndScrollView();
             GUILayout.EndArea();
             GUI.matrix = oldMatrix;
         }
@@ -304,6 +378,76 @@ namespace Sniper
             var O2 = Quaternion.Inverse(A) * Quaternion.Inverse(P) * delta * W;
             SetKey(bone, O2.eulerAngles);
         }
+
+        void DragMove(string bone, Vector2 d)
+        {
+            if (!bones.TryGetValue(bone, out var tr)) return;
+            editPlaying = false;
+            // world metres per screen pixel at the bone's depth
+            float dist = Vector3.Dot(tr.position - cam.transform.position, cam.transform.forward);
+            float mpp = 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
+            var w = (cam.transform.right * d.x - cam.transform.up * d.y) * mpp;
+            var local = tr.parent != null ? tr.parent.InverseTransformVector(w) : w;
+            SetKey(bone, CurrentOffset(bone), CurrentMove(bone) + local);
+        }
+
+        // ---------------------------------------------------------------- physics tuning
+        PhysicsTuning ReadPhysics() => new PhysicsTuning
+        {
+            simulate = phys.simulate, spineWave = phys.spineWave, legLock = phys.legLock,
+            spineStrength = phys.spineStrength, spineLag = phys.spineLag, spineDamping = phys.spineDamping,
+            waveYaw = phys.waveYaw, wavePitch = phys.wavePitch, waveRoll = phys.waveRoll,
+            tailFlop = phys.tailFlop, tailDamping = phys.tailDamping, earStiffness = phys.earStiffness, earDamping = phys.earDamping,
+            bellyStiffness = phys.bellyStiffness, bellyDamping = phys.bellyDamping, headSteady = phys.headSteady, headSmooth = phys.headSmooth,
+        };
+        void ApplyPhysics()
+        {
+            if (phys == null) return;
+            var t = tuning;
+            if (phys.simulate != t.simulate || phys.spineWave != t.spineWave) phys.ResetState();
+            phys.simulate = t.simulate; phys.spineWave = t.spineWave; phys.legLock = t.legLock;
+            phys.spineStrength = t.spineStrength; phys.spineLag = t.spineLag; phys.spineDamping = t.spineDamping;
+            phys.waveYaw = t.waveYaw; phys.wavePitch = t.wavePitch; phys.waveRoll = t.waveRoll;
+            phys.tailFlop = t.tailFlop; phys.tailDamping = t.tailDamping; phys.earStiffness = t.earStiffness; phys.earDamping = t.earDamping;
+            phys.bellyStiffness = t.bellyStiffness; phys.bellyDamping = t.bellyDamping; phys.headSteady = t.headSteady; phys.headSmooth = t.headSmooth;
+        }
+        bool PhysicsChanged()
+        {
+            if (authored == null) return false;
+            var a = JsonUtility.ToJson(Strip(authored)); var b = JsonUtility.ToJson(Strip(tuning));
+            return a != b;
+        }
+        static PhysicsTuning Strip(PhysicsTuning t) { var c = JsonUtility.FromJson<PhysicsTuning>(JsonUtility.ToJson(t)); c.changed = false; c.spineStiffness = c.spineGain = c.tailStiffness = null; return c; }
+
+        void PhysicsUI()
+        {
+            var t = tuning; string before = JsonUtility.ToJson(t);
+            t.simulate = GUILayout.Toggle(t.simulate, " Physics on (P)");
+            GUILayout.Label("Spine wave: pelvis leads, chest, neck and head follow on springs", Small());
+            t.spineWave = GUILayout.Toggle(t.spineWave, " Spine wave");
+            t.spineStrength = Slider("Strength", t.spineStrength, 0f, 3f, "0.00");
+            t.spineLag = Slider("Lag (follow delay)", t.spineLag, 0.3f, 3f, "0.00");
+            t.spineDamping = Slider("Damping", t.spineDamping, 0.1f, 1.5f, "0.00");
+            t.waveYaw = Slider("Side-to-side", t.waveYaw, 0f, 3f, "0.00");
+            t.waveRoll = Slider("Roll", t.waveRoll, 0f, 3f, "0.00");
+            t.wavePitch = Slider("Up/down", t.wavePitch, 0f, 3f, "0.00");
+            t.legLock = GUILayout.Toggle(t.legLock, " Front paws stay planted while the chest sways");
+            GUILayout.Label("Tail, ears, belly, head", Small());
+            t.tailFlop = Slider("Tail floppiness", t.tailFlop, 0.3f, 3f, "0.00");
+            t.tailDamping = Slider("Tail damping", t.tailDamping, 0.1f, 2f, "0.00");
+            t.earStiffness = Slider("Ear stiffness", t.earStiffness, 100f, 3000f, "0");
+            t.earDamping = Slider("Ear damping", t.earDamping, 0.1f, 2f, "0.00");
+            t.bellyStiffness = Slider("Belly stiffness", t.bellyStiffness, 50f, 2000f, "0");
+            t.bellyDamping = Slider("Belly damping", t.bellyDamping, 0.1f, 2f, "0.00");
+            t.headSteady = Slider("Head steadying", t.headSteady, 0f, 1f, "0.00");
+            t.headSmooth = Slider("Head smoothing (s)", t.headSmooth, 0.01f, 0.5f, "0.00");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Reset physics") && authored != null) tuning = t = Strip(authored);
+            GUILayout.EndHorizontal();
+            if (JsonUtility.ToJson(t) != before) { ApplyPhysics(); Save(); }
+        }
+
+        public void SyncSimulateFromGame() { if (phys != null) tuning.simulate = phys.simulate; }
 
         static float Slider(string label, float v, float lo = -60f, float hi = 60f, string fmt = "0.0")
         {

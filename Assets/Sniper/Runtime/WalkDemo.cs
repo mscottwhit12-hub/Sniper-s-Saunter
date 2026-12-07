@@ -59,7 +59,7 @@ namespace Sniper
             bool editing = pe != null && pe.editing;
             if (InputShim.Down(InputShim.K.Space) && !editing) paused = !paused;
             if (InputShim.Down(InputShim.K.S)) slow = (slow + 1) % slowSteps.Length;
-            if (InputShim.Down(InputShim.K.P)) { if (phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); } }
+            if (InputShim.Down(InputShim.K.P)) { if (phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); } }
             Time.timeScale = paused ? 0f : slowSteps[slow];
             if (cat == null || editing) return;
             var p = cat.transform.position;
@@ -155,7 +155,7 @@ namespace Sniper
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(pe != null && pe.editing ? "Close editor (E)" : "Edit pose (E)") && pe != null) { pe.editing = !pe.editing; paused = false; if (pe.editing && !pe.overlay.on) view = 2; }
             if (GUILayout.Button("Video overlay (O)") && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
-            if (GUILayout.Button("Physics (P): " + (phys != null && phys.simulate ? "on" : "off")) && phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); }
+            if (GUILayout.Button("Physics (P): " + (phys != null && phys.simulate ? "on" : "off")) && phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = Color.white;

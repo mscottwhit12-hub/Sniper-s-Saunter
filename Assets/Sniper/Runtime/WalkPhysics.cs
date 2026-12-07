@@ -32,10 +32,14 @@ namespace Sniper
         [Header("Head")]
         [Range(0, 1)] public float headSteady = 0.35f;
         public float headSmooth = 0.10f;
+        [Header("In-game tuning multipliers (pose editor sliders; 1 = as authored)")]
+        public float spineStrength = 1f;   // scales spineGain (how far the wave bends the body)
+        public float spineLag = 1f;        // > 1 = more lag (softer spine springs)
+        public float tailFlop = 1f;        // > 1 = floppier tail (softer tail springs)
         [HideInInspector] public string[] simBones;
         [HideInInspector] public Vector3[] simTips;   // bone-local tip offsets (rest)
 
-        class Sim { public Transform t; public Vector3 tip; public float k, z; public Vector3 p, v, tPrev; public bool init; public Quaternion newW; }
+        class Sim { public Transform t; public Vector3 tip; public int kind, j; public Vector3 p, v, tPrev; public bool init; public Quaternion newW; }
         readonly List<Sim> sims = new List<Sim>();
         Transform head; Quaternion headF; bool headInit; bool ready;
         static readonly string[] SpineNames = { "Lumbar6", "Lumbar5", "Lumbar4", "Lumbar3", "Lumbar2", "Lumbar1", "Thoracic5", "Thoracic4", "Thoracic3", "Thoracic2", "Thoracic1", "Neck4", "Neck3", "Neck2", "Neck1", "Head" };
@@ -69,11 +73,9 @@ namespace Sniper
             for (int i = 0; i < simBones.Length; i++)
             {
                 if (!map.TryGetValue(simBones[i], out var t)) continue;
-                float k, z; string n = simBones[i];
-                if (n.StartsWith("Tail")) { int j = int.Parse(n.Substring(4)) - 1; k = tailStiffness[Mathf.Clamp(j, 0, tailStiffness.Length - 1)]; z = tailDamping; }
-                else if (n.StartsWith("Ear")) { k = earStiffness; z = earDamping; }
-                else { k = bellyStiffness; z = bellyDamping; }
-                sims.Add(new Sim { t = t, tip = simTips[i], k = k, z = z });
+                string n = simBones[i]; int kind = n.StartsWith("Tail") ? 0 : n.StartsWith("Ear") ? 1 : 2;
+                int j = kind == 0 ? int.Parse(n.Substring(4)) - 1 : 0;
+                sims.Add(new Sim { t = t, tip = simTips[i], kind = kind, j = j });
             }
             ready = true;
         }
@@ -101,15 +103,19 @@ namespace Sniper
             int n = Mathf.Max(1, Mathf.CeilToInt(dt * 120f - 1e-4f)); float h = dt / n;
             foreach (var s in sims)
             {
+                float sk, sz;   // read live so the in-game sliders act immediately
+                if (s.kind == 0) { sk = tailStiffness[Mathf.Clamp(s.j, 0, tailStiffness.Length - 1)] / Mathf.Max(0.05f, tailFlop * tailFlop); sz = tailDamping; }
+                else if (s.kind == 1) { sk = earStiffness; sz = earDamping; }
+                else { sk = bellyStiffness; sz = bellyDamping; }
                 Vector3 P = root.InverseTransformPoint(s.t.position);
                 Vector3 T = root.InverseTransformPoint(s.t.TransformPoint(s.tip));
                 if (!s.init) { s.p = T; s.v = Vector3.zero; s.tPrev = T; s.init = true; }
                 Vector3 vT = (T - s.tPrev) / dt;
-                float c = 2f * s.z * Mathf.Sqrt(s.k);
+                float c = 2f * sz * Mathf.Sqrt(sk);
                 for (int i = 0; i < n; i++)
                 {
                     Vector3 Ts = Vector3.Lerp(s.tPrev, T, (i + 1f) / n);
-                    Vector3 a = s.k * (Ts - s.p) + c * (vT - s.v);
+                    Vector3 a = sk * (Ts - s.p) + c * (vT - s.v);
                     s.v += a * h; s.p += s.v * h;
                 }
                 float len = s.tip.magnitude;
@@ -149,7 +155,7 @@ namespace Sniper
                 for (int k = 0; k < 4; k++)
                 {
                     Vector3 tgt = k == 0 ? target : wave[k - 1];
-                    float kk = spineStiffness[k], cc = 2f * spineDamping * Mathf.Sqrt(kk);
+                    float kk = spineStiffness[k] / Mathf.Max(0.05f, spineLag * spineLag), cc = 2f * spineDamping * Mathf.Sqrt(kk);
                     Vector3 a = kk * (tgt - wave[k]) - cc * waveV[k];
                     waveV[k] += a * h; wave[k] += waveV[k] * h;
                 }
@@ -157,7 +163,7 @@ namespace Sniper
             drvPrev = drv;
             var ch = new Vector3(waveYaw, wavePitch, waveRoll);
             var A = new Vector3[5];
-            for (int k = 0; k < 4; k++) A[k + 1] = spineGain[k] * Vector3.Scale(ch, wave[k] - drv);
+            for (int k = 0; k < 4; k++) A[k + 1] = spineGain[k] * spineStrength * Vector3.Scale(ch, wave[k] - drv);
             Vector3 prev = Vector3.zero;
             for (int j = 0; j < spineT.Length; j++)
             {
