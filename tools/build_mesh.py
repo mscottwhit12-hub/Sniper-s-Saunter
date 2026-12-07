@@ -120,7 +120,7 @@ for pr in prims:
 
 # ---------------- coat (Sniper: light ginger tabby, white bib/belly/legs) ----------------
 GINGER = np.array([.86, .55, .29]); STRIPE = np.array([.70, .38, .16]); CREAM = np.array([.93, .74, .52])
-WHITE = np.array([.96, .94, .90]); PINK = np.array([.90, .56, .58])
+WHITE = np.array([.96, .94, .90]); PINK = np.array([.90, .56, .58]); EARPINK = np.array([.97, .76, .72])
 def coat(p):
     x, y, z = p; ax = abs(x)
     if z > .262 and y > .268 and ax < .009: return PINK                     # nose leather
@@ -173,12 +173,12 @@ for side in "LR":
     wb = wrow({"Head": .5, e1: .5}); wm = wrow({e1: .5, e2: .5}); wa = wrow({e2: 1})
     pts = dict(inner=(e["inner"], wb), outer=(e["outer"], wb), back=(e["back"], wb), cup=(e["cup"], wm), apex=(e["apex"], wa))
     ctr = (e["inner"] + e["outer"] + e["back"] + e["apex"]) / 4
-    faces = [("inner", "cup", "apex", PINK * .95), ("cup", "outer", "apex", PINK * .95), ("inner", "outer", "cup", PINK * .8),
+    faces = [("inner", "cup", "apex", EARPINK), ("cup", "outer", "apex", EARPINK), ("inner", "outer", "cup", EARPINK * .9),
              ("inner", "back", "apex", GINGER), ("back", "outer", "apex", GINGER * .92), ("inner", "outer", "back", GINGER)]
     for a, b, c, col in faces:
         tri = [pts[a][0], pts[b][0], pts[c][0]]
         nn = np.cross(tri[1] - tri[0], tri[2] - tri[0]); mid = sum(tri) / 3
-        outward = mid - ctr if col is not PINK * .95 else mid - ctr
+        outward = mid - ctr
         f = [[0, 1, 2]] if np.dot(nn, outward) > 0 else [[0, 2, 1]]
         if a == "inner" and b == "cup" or a == "cup":   # inner faces point forward (+z)
             f = [[0, 1, 2]] if nn[2] > 0 else [[0, 2, 1]]

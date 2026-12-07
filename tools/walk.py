@@ -23,7 +23,9 @@ K = 24            # keys per cycle
 PHASE = dict(LH=0.00, LF=0.25, RH=0.50, RF=0.75)   # lateral-sequence walk; phase 0 = touchdown
 EXC = STRIDE * DUTY                                  # paw travel during stance
 FRONT_Z, HIND_Z = 0.128, -0.170                      # neutral paw positions (under shoulder / hip)
-FRONT_X, HIND_X = 0.031, 0.034                       # narrow track: paws placed near the midline
+FRONT_X, HIND_X = 0.040, 0.040                       # paws just inside the shoulders/hips: legs stay parallel (front video)
+NECK_PITCH = [22, 16, 10, 6]                          # neck reaches forward, head carried at shoulder height
+HEAD_PITCH = -6                                      # head world pitch (+ = nose down)
 PAW_Y_F, PAW_Y_H = 0.012, 0.012
 LIFT_F, LIFT_H = 0.028, 0.016                        # wrist / hock lift in swing (m)
 FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
@@ -41,7 +43,7 @@ def paw_track(u, off, zN):
     s = (p - DUTY) / (1 - DUTY)
     return zN - EXC / 2 + EXC * mj(s), False, s
 
-def side_sign(leg): return -1.0 if leg[1] == "L" else 1.0
+def side_sign(leg): return -1.0 if leg[0] == "L" else 1.0      # leg = "LF", "RH", ...; L = -x
 def deg(x): return math.radians(x)
 
 # ------------------------------------------------------------------ body curves (phase u in [0,1))
@@ -92,22 +94,22 @@ def pose(u):
     for i, n in enumerate(SPINE):
         L[idx[n]] = euler_to_R([-dp * wts[i] * -1, dy * wts[i] + sbend * sshape[i] * 0.25, dr * wts[i]])
     # ---- neck & head: neck a little lower when walking, head held steady (counter-rotation)
-    L[idx["Neck4"]] = euler_to_R([7, 0, 0]); L[idx["Neck3"]] = euler_to_R([3, 0, 0])
-    L[idx["Neck2"]] = euler_to_R([-2, 0, 0]); L[idx["Neck1"]] = euler_to_R([-3, 0, 0])
+    L[idx["Neck4"]] = euler_to_R([NECK_PITCH[0], 0, 0]); L[idx["Neck3"]] = euler_to_R([NECK_PITCH[1], 0, 0])
+    L[idx["Neck2"]] = euler_to_R([NECK_PITCH[2], 0, 0]); L[idx["Neck1"]] = euler_to_R([NECK_PITCH[3], 0, 0])
     Rw, Pw = fk(parent, pos, L, off)
     # desired head world: level-ish, slight downward look, small yaw toward the chest heading
-    headW = euler_to_R([4, 0.35 * Cyaw, 0])
+    headW = euler_to_R([HEAD_PITCH, 0.35 * Cyaw, 0])
     Rpar = Rw[idx["Neck1"]]
     rel = Rpar.T @ headW
     e = R_to_euler(rel)
     # spread the correction: 60% in the head, 40% across the neck
-    for n, f in (("Neck4", .1), ("Neck3", .1), ("Neck2", .1), ("Neck1", .1)):
+    for n, f in (("Neck4", 0), ("Neck3", 0), ("Neck2", 0), ("Neck1", 0)):
         L[idx[n]] = L[idx[n]] @ euler_to_R(e * f)
     Rw, Pw = fk(parent, pos, L, off)
     L[idx["Head"]] = Rw[idx["Neck1"]].T @ headW
     # ---- ears pricked slightly forward, tail up with a slow travelling sway
     for s in "LR":
-        L[idx["Ear1" + s]] = euler_to_R([6, side_sign("x" + s) * -4, 0])
+        L[idx["Ear1" + s]] = euler_to_R([6, side_sign(s) * -4, 0])
     rest_t = tip[idx["Tail01"]] - pos[idx["Tail01"]]; rest_t /= np.linalg.norm(rest_t)
     side_ax = np.cross(rest_t, [1, 0, 0]); side_ax /= np.linalg.norm(side_ax)
     for i, n in enumerate(TAIL):
@@ -181,7 +183,7 @@ def solve_leg(leg, u, L, off):
         # the wrist/hock leads: it arcs forward and up, the paw dangles behind it then reaches
         W = W0 + (W1 - W0) * mj(sw) + np.array([0, lift * bump(sw, 0.42), 0])
         if front: W = W + np.array([0, 0, 0.012 * bump(sw, 0.7)])   # reach just before touchdown
-        W = W + np.array([sg * 0.007 * bump(sw, 0.5), 0, 0])          # swing paw clears the standing one
+        W = W + np.array([sg * 0.003 * bump(sw, 0.5), 0, 0])          # swing paw clears the standing one
         E, over = two_bone(S, W, a, bl, pole)
         Rup = from_to(mid - top, E - S); Rlo = from_to(end - mid, W - E)
         # relative hand angle at lift-off / touchdown, then fold in between
