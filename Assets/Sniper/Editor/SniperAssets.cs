@@ -62,6 +62,7 @@ namespace Sniper.EditorTools
             };
         }
 
+        const string TexPath = "Assets/Sniper/Data/SniperTex.jpg", NormalTexPath = "Assets/Sniper/Data/SniperNormal.png";
         static string JsonHash() => File.Exists(WalkJson) ? Hash128.Compute(File.ReadAllText(WalkJson)).ToString() : "";
         static string StoredHash() => File.Exists(HashFile) ? File.ReadAllText(HashFile) : "";
         static void StoreHash() { File.WriteAllText(HashFile, JsonHash()); }
@@ -94,8 +95,24 @@ namespace Sniper.EditorTools
             if (mesh == null) { mesh = rig.mesh; AssetDatabase.CreateAsset(mesh, MeshPath); }
             else { EditorUtility.CopySerialized(rig.mesh, mesh); mesh.name = "SniperBody"; }
 
-            var skin = EnsureMat(SkinMatPath, "Sniper/VertexColorLit", Color.white);
+            var skin = EnsureMat(SkinMatPath, rig.textured ? "Sniper/TexturedLit" : "Sniper/VertexColorLit", Color.white);
+            if (rig.textured)
+            {
+                // Tripo body: its colour texture (+ normal map) from Assets/Sniper/Data
+                skin.shader = Shader.Find("Sniper/TexturedLit");
+                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(TexPath);
+                var nrmImp = AssetImporter.GetAtPath(NormalTexPath) as TextureImporter;
+                if (nrmImp != null && nrmImp.textureType != TextureImporterType.NormalMap) { nrmImp.textureType = TextureImporterType.NormalMap; nrmImp.SaveAndReimport(); }
+                var nrm = AssetDatabase.LoadAssetAtPath<Texture2D>(NormalTexPath);
+                skin.SetTexture("_BaseMap", tex);
+                if (nrm != null) skin.SetTexture("_BumpMap", nrm);
+                skin.SetFloat("_BumpScale", nrm != null ? 0.6f : 0f);
+                skin.SetFloat("_VC", 0f);
+                if (skin.HasProperty("_Spec")) skin.SetFloat("_Spec", 0.05f);
+            }
+            else skin.shader = Shader.Find("Sniper/VertexColorLit");
             if (skin.HasProperty("_Rim")) skin.SetFloat("_Rim", 0.18f);
+            EditorUtility.SetDirty(skin);
             EnsureMat(WorldMatPath, "Sniper/VertexColorLit", Color.white);
 
             // clip + controller first, so the prefab can reference them

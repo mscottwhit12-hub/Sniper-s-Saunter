@@ -13,7 +13,7 @@ namespace Sniper
         public class Data
         {
             public string[] names; public int[] parents; public Vector3[] pos, tips;
-            public Mesh mesh;
+            public Mesh mesh; public bool textured;
             public int IndexOf(string n) { for (int i = 0; i < names.Length; i++) if (names[i] == n) return i; return -1; }
             public string PathOf(int i)
             {
@@ -65,7 +65,17 @@ namespace Sniper
                 var bind = new Matrix4x4[nb];
                 for (int i = 0; i < nb; i++) bind[i] = Matrix4x4.Translate(-d.pos[i]);
                 m.bindposes = bind;
-                m.RecalculateNormals(); m.RecalculateBounds();
+                if (ver >= 3)
+                {
+                    // v3 (Tripo body): normals smoothed across UV seams + UVs for the texture
+                    var n = new Vector3[nv]; var uv = new Vector2[nv];
+                    for (int i = 0; i < nv; i++) n[i] = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                    for (int i = 0; i < nv; i++) uv[i] = new Vector2(br.ReadSingle(), br.ReadSingle());
+                    m.normals = n; m.uv = uv; m.RecalculateTangents();
+                    d.textured = true;
+                }
+                else m.RecalculateNormals();
+                m.RecalculateBounds();
                 d.mesh = m;
             }
             return d;

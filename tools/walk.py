@@ -22,13 +22,22 @@ DUTY = 0.63       # fraction of cycle each paw is on the ground
 K = 32            # keys per cycle
 PHASE = dict(LH=0.00, LF=0.25, RH=0.50, RF=0.75)   # lateral-sequence walk; phase 0 = touchdown
 EXC = STRIDE * DUTY                                  # paw travel during stance
-FRONT_Z, HIND_Z = 0.146, -0.135                      # neutral paw positions (under shoulder / hip)
-FRONT_X, HIND_X = 0.030, 0.027                       # front paws under the outer edges of the chest, legs parallel (front video)
-NECK_PITCH = [4, 4, 3, 2]                             # neck reaches forward; bend spread evenly so the withers and nape do not fold
-HEAD_PITCH = 10                                      # head world pitch (+ = nose down)
-PAW_Y_F, PAW_Y_H = 0.012, 0.012
+# neutral paw positions (under shoulder / hip), relative to the skeleton so a resized body (Tripo fit) keeps them
+_hu, _fe = pos[idx["HumerusR"]], pos[idx["FemurR"]]
+FRONT_Z, HIND_Z = _hu[2] - 0.008, _fe[2] + 0.004
+FRONT_X, HIND_X = _hu[0] + 0.001, _fe[0] + 0.006                       # front paws under the outer edges of the chest, legs parallel (front video)
+NECK_PITCH = [16, 14, 12, 9]                             # neck reaches forward; bend spread evenly so the withers and nape do not fold
+HEAD_PITCH = 22                                      # head world pitch (+ = nose down)
+# body heights vs the rest skeleton (m): the Tripo-fitted cat carries its hips/chest a little lower than its rest
+_tr = sk.get("tripo", {})
+HIP_DY = float(os.environ.get("HIP_DY", _tr.get("walk_hip_dy", 0.0)))
+CHEST_DY = float(os.environ.get("CHEST_DY", _tr.get("walk_chest_dy", 0.0)))
+PAW_Y_F, PAW_Y_H = 0.0155, 0.0155                    # toe joint height above the ground when the pad is down (Tripo paws: ~15 mm)
 LIFT_F, LIFT_H = 0.028, 0.016                        # wrist / hock lift in swing (m)
 FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
+
+SCAP_ROT, SCAP_PIVOT = 22.0, 0.4                     # scapula swing (deg each way) and its pivot (fraction top->shoulder joint)
+SCAP_GLIDE, SCAP_RISE, SCAP_SINK = 0.009, 0.006, 0.004   # glide over the ribs (m each way), lift under load, rest sink
 
 def mj(s): return s * s * s * (10 - 15 * s + 6 * s * s)            # min-jerk 0..1
 def bump(s, peak=0.4):                                               # 0 at ends, 1 at `peak`
@@ -62,7 +71,7 @@ def body(u):
     roll_p = 4.0 * math.sin(2 * math.pi * (u - 0.32 + 0.25))          # left hip drops during left swing
     sway_p = 0.0070 * math.sin(2 * math.pi * (u - 0.32))
     return dict(
-        pel_pos=np.array([sway_p, pos[idx["Pelvis"]][1] + bob_p - 0.004, pos[idx["Pelvis"]][2] + 0.002 * math.cos(2 * math.pi * 2 * u)]),
+        pel_pos=np.array([sway_p, pos[idx["Pelvis"]][1] + bob_p - 0.004 + HIP_DY, pos[idx["Pelvis"]][2] + 0.002 * math.cos(2 * math.pi * 2 * u)]),
         pel_rot=np.array([-1.2 + 0.8 * math.sin(2 * math.pi * 2 * (u - 0.1)), 6.0 * hind_yaw, roll_p]),
         chest_yaw=-3.2 * front_yaw * 0.5 + 0.0, chest_yaw_abs=3.0 * front_yaw,
         chest_roll=1.8 * math.sin(2 * math.pi * (u - 0.57 + 0.25)),
@@ -71,7 +80,7 @@ def body(u):
 SPINE = ["Lumbar6", "Lumbar5", "Lumbar4", "Lumbar3", "Lumbar2", "Lumbar1", "Thoracic5", "Thoracic4", "Thoracic3", "Thoracic2", "Thoracic1"]
 NECK = ["Neck4", "Neck3", "Neck2", "Neck1", "Head"]
 TAIL = ["Tail%02d" % i for i in range(1, 15)]
-TAIL_PITCH = [34, 24, 17, 11, 8, 5, 3, 2, 0, 0, 2, 8, 13, 16]       # carried up, hooked at the tip
+TAIL_PITCH = [8, 2, -3, -6, -8, -8, -6, -2, 4, 10, 16, 20, 22, 22]   # droops from the base, hooks up at the tip (ref. walk)
 TAIL_SWAY = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.0, 3.0, 3.0]
 
 def unit_x(a): return Rx(deg(a))
@@ -86,7 +95,7 @@ def pose(u):
     # ---- spine: pelvis->chest yaw/roll handed over smoothly (lateral S-wave), pitch keeps the chest level
     Pyaw, Proll, Ppitch = b["pel_rot"][1], b["pel_rot"][2], b["pel_rot"][0]
     Cyaw = b["chest_yaw_abs"]; Croll = b["chest_roll"]
-    dy = (Cyaw - Pyaw); dr = (Croll - Proll); dp = -Ppitch + math.degrees(math.atan2(b["chest_bob"], 0.29))
+    dy = (Cyaw - Pyaw); dr = (Croll - Proll); dp = -Ppitch + math.degrees(math.atan2(b["chest_bob"] + CHEST_DY - HIP_DY, 0.29))
     wts = np.array([0.6, 0.9, 1.1, 1.2, 1.2, 1.1, 1.0, 0.9, 0.8, 0.7, 0.5]); wts /= wts.sum()
     # S-bend: lumbar bends one way while the thorax bends back (lateral wave travelling forward)
     sbend = 2.0 * math.sin(2 * math.pi * (u - 0.1))
@@ -121,9 +130,15 @@ def pose(u):
         s = leg[0]; z, planted, q = paw_track(u, PHASE[leg], FRONT_Z)
         prot = (z - FRONT_Z) / (EXC / 2)               # -1..1, + = paw forward
         load = math.sin(math.pi * q) if planted else 0.0
-        sc = idx["Scapula" + s]
-        L[sc] = unit_x(-13.0 * prot)
-        off[sc] = (pos[sc] - pos[idx["Thoracic2"]]) + np.array([0, 0.005 * load - 0.019, 0.007 * prot])
+        sc = idx["Scapula" + s]; hu = idx["Humerus" + s]
+        # the blade is not a limb segment hung off the spine: it pivots about a point ~40% down the blade
+        # (dorsal border swings back as the shoulder joint swings forward), glides forward/back over the ribs,
+        # and rides up above the spine while the leg carries weight (the thorax hangs between the blades)
+        Rs = unit_x(-SCAP_ROT * prot)
+        pv = pos[sc] + SCAP_PIVOT * (pos[hu] - pos[sc])
+        o = pv + Rs @ (pos[sc] - pv)
+        L[sc] = Rs
+        off[sc] = (o - pos[idx["Thoracic2"]]) + np.array([0, SCAP_RISE * load - SCAP_SINK, SCAP_GLIDE * prot])
     Rw, Pw = fk(parent, pos, L, off)
     # ---- legs
     for leg in ("LF", "RF", "LH", "RH"):
@@ -208,6 +223,24 @@ def solve_leg(leg, u, L, off):
         Rh = Rlo @ Rx(deg(rel))
         curl = (25 * bump(sw, 0.35) - 12 * bump(sw, 0.88)) if front else (18 * bump(sw, 0.35) - 8 * bump(sw, 0.9))
         toe_rel_world = None
+        # ground clearance: the swinging paw's pad must stay above the floor (long Tripo toes would scuff/dip in);
+        # unfold the paw toward its touchdown angle, then lift the wrist/hock if that is still not enough
+        tv = tip[idx[toe]] - pos[idx[toe]]
+        def pad_low(W_, Rh_, c_):
+            tj = W_ + Rh_ @ hand_rest; tt = tj + Rh_ @ Rx(deg(c_)) @ tv
+            return min(tj[1], tt[1]) - py
+        CLEAR = 0.004
+        if pad_low(W, Rh, curl) < CLEAR:
+            Rflat = stance_hand(0.0)
+            for k in range(1, 11):
+                f = k / 10; Rh2 = slerpR(Rh, Rflat, f); c2 = curl * (1 - f)
+                if pad_low(W, Rh2, c2) >= CLEAR: break
+            Rh, curl = Rh2, c2
+            lack = CLEAR - pad_low(W, Rh, curl)
+            if lack > 0:
+                W = W + np.array([0, lack, 0])
+                E, over = two_bone(S, W, a, bl, pole)
+                Rup, Rlo = hinge_frames(top, mid, end, S, E, W)
     # write locals: parent world of `up` is Rw[parent]
     Rpar = Rw[parent[idx[up]]]
     L[idx[up]] = Rpar.T @ Rup

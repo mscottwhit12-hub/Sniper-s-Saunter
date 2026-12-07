@@ -6,7 +6,10 @@ through the fur.   Run after skeleton.py:  python3 tools/build_bones.py
 import os, sys, json, math, struct, importlib.util
 import numpy as np
 from sniperlib import load_skeleton, sdf_field, DATA
-sk, names, idx, parent, pos, tip = load_skeleton()
+sk, names, idx, parent, pos_new, tip_new = load_skeleton()
+# the reference bones are placed in skeleton.py's rest space; with the Tripo body the rest skeleton was then resized
+TR = sk.get("tripo")
+pos, tip = (np.array(TR["pos0"]), np.array(TR["tip0"])) if TR else (pos_new, tip_new)
 spec = importlib.util.spec_from_file_location("skel", os.path.join(os.path.dirname(__file__), "skeleton.py"))
 HERE = os.path.dirname(__file__)
 R = np.load(os.path.join(HERE, "ref", "feline_ref.npz")); J = json.load(open(os.path.join(HERE, "ref", "feline_joints.json")))
@@ -47,8 +50,18 @@ for name in np.unique(lab):
             bone_of[mm] = idx[min(thor, key=lambda t: abs((pos[idx[t]][2] + tip[idx[t]][2]) / 2 - z))]
         continue
     bone_of[m] = idx[n]
-# poke-through report: bone surface outside the fur
-F = sdf_field(sk["prims"], V)
+np.savez_compressed(os.path.join(HERE, "ref", "bones_rest0.npz"), v=V.astype(np.float32), bone=bone_of.astype(np.int16))  # for fit_tripo.py
+if TR:   # carry every reference bone with its rig bone into the resized rest skeleton
+    S = np.array(TR["S"])
+    V = pos_new[bone_of] + np.einsum("nij,nj->ni", S[bone_of], V - pos[bone_of])
+    V[:, 1] += 0   # (dy already in pos_new)
+# poke-through report: bone surface outside the body
+if TR:
+    import igl
+    B = np.load(os.path.join(HERE, "ref", "tripo_rest.npz"))
+    F = igl.signed_distance(V, B["V"], B["F"].astype(np.int64), sign_type=igl.SIGNED_DISTANCE_TYPE_WINDING_NUMBER)[0]
+else:
+    F = sdf_field(sk["prims"], V)
 out = F > -0.0015
 print("bone verts outside or within 1.5 mm of the fur: %.1f%%" % (100 * out.mean()))
 worst = {}
@@ -64,7 +77,7 @@ with open(path, "wb") as fo:
     fo.write(b"SNPR"); fo.write(struct.pack("<ii", 2, len(names)))
     for i, nm in enumerate(names):
         e = nm.encode(); fo.write(struct.pack("<B", len(e))); fo.write(e)
-        fo.write(struct.pack("<i", int(parent[i]))); fo.write(struct.pack("<fff", *pos[i])); fo.write(struct.pack("<fff", *tip[i]))
+        fo.write(struct.pack("<i", int(parent[i]))); fo.write(struct.pack("<fff", *pos_new[i])); fo.write(struct.pack("<fff", *tip_new[i]))
     fo.write(struct.pack("<i", len(V))); fo.write(V.astype("<f4").tobytes())
     fo.write((np.c_[np.clip(col, 0, 1), np.ones(len(V))] * 255 + .5).astype("u1").tobytes())
     fo.write(np.c_[bone_of, np.zeros((len(V), 3), int)].astype("u1").tobytes())

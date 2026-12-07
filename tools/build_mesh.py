@@ -212,6 +212,9 @@ s = w4.sum(1, keepdims=True); bad = s[:, 0] < 1e-8
 w4[bad] = [1, 0, 0, 0]; order[bad] = idx["Lumbar3"]; s[bad] = 1
 w4 = w4 / np.where(s < 1e-8, 1, s)
 
+# with the Tripo body (tools/ref/tripo_cat.npz) this sculpted fur body is only the fitting template for fit_tripo.py
+if os.path.exists(os.path.join(os.path.dirname(__file__), "ref", "tripo_cat.npz")):
+    MESH_PATH = os.path.join(os.path.dirname(__file__), "ref", "fur_mesh.bytes")
 os.makedirs(os.path.dirname(MESH_PATH), exist_ok=True)
 with open(MESH_PATH, "wb") as fo:
     fo.write(b"SNPR"); fo.write(struct.pack("<ii", 2, NB))
