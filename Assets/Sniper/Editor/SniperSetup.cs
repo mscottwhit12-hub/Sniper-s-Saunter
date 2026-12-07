@@ -31,6 +31,7 @@ namespace Sniper.EditorTools
             var demo = new GameObject("WalkDemo").AddComponent<WalkDemo>();
             demo.sniperPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SniperAssets.PrefabPath);
             demo.worldMat = AssetDatabase.LoadAssetAtPath<Material>(SniperAssets.WorldMatPath);
+            demo.refAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Sniper/Reference/walk_ref_atlas.jpg");
             if (!demo.sniperPrefab || !demo.worldMat) Debug.LogError("Sniper: generated prefab/material missing. Run Sniper > Rebuild Sniper.");
             EditorSceneManager.SaveScene(scene, ScenePath);
 

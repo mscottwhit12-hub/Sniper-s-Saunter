@@ -1,6 +1,7 @@
 // Web build test scene: Sniper walks in a straight line at constant speed across a meadow.
-// Keys: 1 front-on (reference angle)  2 side  3 three-quarter  4 close front  5 top
-//       Space pause   S slow motion (1x / 0.5x / 0.25x)   P physics layer on/off
+// Keys: 1 front-on (same angle and distance as the reference video)  2 side  3 three-quarter  4 close front  5 top
+//       right-drag orbit, wheel zoom   Space pause   S slow motion   P physics layer on/off
+//       E pose editor (click bones, rotate, export corrections)   O reference video overlay
 using UnityEngine;
 
 namespace Sniper
@@ -9,7 +10,9 @@ namespace Sniper
     {
         public GameObject sniperPrefab;
         public Material worldMat;
-        GameObject cat; WalkPhysics phys; Camera cam;
+        public Texture2D refAtlas;          // 9x9 frames cropped from "cat walking towards" (x 240-440, y 20-280 of 640x360)
+        GameObject cat; WalkPhysics phys; Camera cam; PoseEditor pe;
+        float orbitYaw = 150f, orbitPitch = 12f, orbitDist = 1.0f;
         int view = 1; bool paused; int slow; float speed = 0.287f;
         static readonly float[] slowSteps = { 1f, 0.5f, 0.25f };
         const float Wrap = 30f;
@@ -39,6 +42,8 @@ namespace Sniper
                 cat.name = "Sniper";
                 phys = cat.GetComponent<WalkPhysics>();
                 if (phys != null) speed = phys.walkSpeed;
+                pe = cat.AddComponent<PoseEditor>();
+                pe.cam = cam;
             }
         }
 
@@ -49,11 +54,14 @@ namespace Sniper
             if (InputShim.Down(InputShim.K.Digit3)) view = 3;
             if (InputShim.Down(InputShim.K.Digit4)) view = 4;
             if (InputShim.Down(InputShim.K.Digit5)) view = 5;
-            if (InputShim.Down(InputShim.K.Space)) paused = !paused;
+            if (InputShim.Down(InputShim.K.E) && pe != null) { pe.editing = !pe.editing; paused = false; }
+            if (InputShim.Down(InputShim.K.O) && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
+            bool editing = pe != null && pe.editing;
+            if (InputShim.Down(InputShim.K.Space) && !editing) paused = !paused;
             if (InputShim.Down(InputShim.K.S)) slow = (slow + 1) % slowSteps.Length;
             if (InputShim.Down(InputShim.K.P)) { if (phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); } }
             Time.timeScale = paused ? 0f : slowSteps[slow];
-            if (cat == null) return;
+            if (cat == null || editing) return;
             var p = cat.transform.position;
             p.z += speed * Time.deltaTime;
             if (p.z > Wrap) { p.z -= 2 * Wrap; if (phys != null) phys.ResetState(); }
@@ -66,11 +74,14 @@ namespace Sniper
             Vector3 c = cat.transform.position;
             switch (view)
             {
-                case 1: Place(c + new Vector3(0, 0.08f, 1.5f), c + new Vector3(0, 0.13f, 0), 42f); break;   // matches the reference video
+                case 1: Place(c + new Vector3(0, 0.08f, 1.5f), c + new Vector3(0, 0.08f, 0), 42f); break;   // reference video: lens 8 cm up, level, 1.5 m, 42 deg
                 case 2: Place(c + new Vector3(-1.1f, 0.18f, -0.02f), c + new Vector3(0, 0.16f, -0.02f), 30f); break;
                 case 3: Place(c + new Vector3(0.8f, 0.45f, -0.9f), c + new Vector3(0, 0.14f, -0.03f), 32f); break;
                 case 4: Place(c + new Vector3(0.0f, 0.14f, 0.8f), c + new Vector3(0, 0.16f, 0), 32f); break;
-                default: Place(c + new Vector3(0.0f, 1.4f, -0.05f), c + new Vector3(0, 0, -0.05f), 30f); break;
+                case 5: Place(c + new Vector3(0.0f, 1.4f, -0.05f), c + new Vector3(0, 0, -0.05f), 30f); break;
+                default:
+                    var dir = Quaternion.Euler(orbitPitch, orbitYaw, 0) * Vector3.forward;
+                    Place(c + new Vector3(0, 0.15f, -0.03f) - dir * orbitDist, c + new Vector3(0, 0.15f, -0.03f), 35f); break;
             }
         }
 
@@ -128,12 +139,44 @@ namespace Sniper
 
         void OnGUI()
         {
-            GUI.color = new Color(1, 1, 1, 0.85f);
-            GUI.Box(new Rect(10, 10, 330, 92),
-                "Sniper's Saunter: walk test\n" +
-                "1 front (reference)  2 side  3 three-quarter  4 close  5 top\n" +
-                "Space pause   S slow-mo (" + slowSteps[slow] + "x)\n" +
-                "P physics layer: " + (phys != null && phys.simulate ? "on" : "off"));
+            GUI.depth = 10;   // drawn under the pose editor
+            var e = Event.current;
+            if (e.type == EventType.MouseDrag && e.button == 1) { view = 6; orbitYaw += e.delta.x * 0.4f; orbitPitch = Mathf.Clamp(orbitPitch + e.delta.y * 0.3f, -5f, 80f); e.Use(); }
+            if (e.type == EventType.ScrollWheel && view == 6) { orbitDist = Mathf.Clamp(orbitDist * (1f + e.delta.y * 0.05f), 0.3f, 4f); e.Use(); }
+
+            if (pe != null && pe.overlay.on && refAtlas != null) DrawOverlay(pe.overlay);
+
+            float ui = Mathf.Max(1f, Screen.height / 800f);
+            var old = GUI.matrix; GUI.matrix = Matrix4x4.Scale(new Vector3(ui, ui, 1));
+            GUI.color = new Color(1, 1, 1, 0.92f);
+            GUILayout.BeginArea(new Rect(10, 10, 380, 120), GUI.skin.box);
+            GUILayout.Label("Sniper's Saunter: walk test");
+            GUILayout.Label("1 front (video angle)  2 side  3 three-quarter  4 close  5 top\nright-drag orbit, wheel zoom   Space pause   S slow-mo (" + slowSteps[slow] + "x)");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(pe != null && pe.editing ? "Close editor (E)" : "Edit pose (E)") && pe != null) { pe.editing = !pe.editing; paused = false; }
+            if (GUILayout.Button("Video overlay (O)") && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
+            if (GUILayout.Button("Physics (P): " + (phys != null && phys.simulate ? "on" : "off")) && phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+            GUI.matrix = old; GUI.color = Color.white;
+        }
+
+        void DrawOverlay(OverlaySettings o)
+        {
+            // map Sniper's clip time onto the video's stride and loop the 81 reference frames
+            const int cols = 9, rows = 9, frames = 81; const float fps = 29.97f;
+            float t = pe.ClipTime, T = Mathf.Max(0.05f, pe.Period);
+            float cyc = Mathf.Max(0.1f, o.cycle), seg = frames / fps;
+            float loop = Mathf.Max(cyc, Mathf.Floor(seg / cyc) * cyc);
+            float rt = Mathf.Repeat(t / T * cyc + o.offset, loop);
+            int f = Mathf.Clamp((int)(rt * fps), 0, frames - 1);
+            var uv = new Rect((f % cols) / (float)cols, 1f - (f / cols + 1f) / rows, 1f / cols, 1f / rows);
+            // the crop is rows 20-280 of the 360-px video, so at the same 42 deg lens it spans 260/360 of the screen height
+            float h = Screen.height * 260f / 360f * o.scale, w = h * 200f / 260f;
+            float cx = Screen.width * 0.5f + o.x * Screen.height, cy = Screen.height * (150f / 360f) + o.y * Screen.height;
+            GUI.color = new Color(1, 1, 1, o.opacity);
+            GUI.DrawTextureWithTexCoords(new Rect(cx - w / 2, cy - h / 2, w, h), refAtlas, uv);
+            GUI.color = Color.white;
         }
     }
 }

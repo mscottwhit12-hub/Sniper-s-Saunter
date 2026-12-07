@@ -230,7 +230,8 @@ def add_curve(bone, prop, vals):
 for i, n in enumerate(names):
     E = np.array([R_to_euler(Lk[i]) for Lk in locals_])
     E = np.degrees(np.unwrap(np.radians(E), axis=0))
-    if np.abs(E).max() < 1e-3 and n not in ("Ear2L", "Ear2R", "Belly", "Jaw"): continue   # sim bones need keys so the Animator resets them each frame
+    # every bone gets keys (even constant ones): the Animator then resets the whole pose each frame,
+    # which the physics layer and the in-game pose editor rely on
     for c, ax in enumerate("xyz"):      # Unity wants all three Euler channels on an animated bone
         keys = cyclic_keys(times, E[:, c], T)
         curves.append(dict(bone=n, prop="localEulerAnglesRaw." + ax, k=[round(float(x), 6) for x in keys.flatten()]))

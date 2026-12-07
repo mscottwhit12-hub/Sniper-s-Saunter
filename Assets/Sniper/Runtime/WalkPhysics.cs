@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Sniper
 {
-    [DisallowMultipleComponent]
+    [DisallowMultipleComponent, DefaultExecutionOrder(100)]   // after the Animator and the pose editor
     public class WalkPhysics : MonoBehaviour
     {
         [Tooltip("Turn the physics layer off to see the raw keyframes.")]
