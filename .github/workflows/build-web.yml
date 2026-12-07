@@ -1,0 +1,78 @@
+name: Build Web (WebGPU + WebGL 2)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: build-web
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-WebGL-${{ hashFiles('Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: Library-WebGL-
+
+      - name: Build with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: WebGL
+          customImage: unityci/editor:ubuntu-6000.3.30f1-webgl-4
+          buildMethod: Sniper.EditorTools.SniperBuild.BuildWeb
+          buildName: Sniper
+          allowDirtyBuild: true
+
+      - name: Zip build
+        run: |
+          sudo chown -R "$USER" build
+          cd build/WebGL/Sniper
+          zip -qr "$GITHUB_WORKSPACE/Sniper-Web.zip" .
+          ls -la "$GITHUB_WORKSPACE/Sniper-Web.zip"
+
+      - name: Publish as latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Sniper web build ${{ github.run_number }}
+          body: "Web build of ${{ github.sha }}. Unzip and serve index.html (WebGPU with WebGL 2 fallback)."
+          files: Sniper-Web.zip
+          make_latest: "true"
+
+  report-failure:
+    needs: build
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post failing log to the "CI build log" issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh run view ${{ github.run_id }} -R "$REPO" --log-failed > full.log || true
+          { echo "Run ${{ github.run_id }} on ${{ github.sha }} failed."; echo; echo '```';
+            grep -E "error CS|Error|error:|Exception|LICENSE|license|activation|Shader error" full.log | sed 's/^[^\t]*\t[^\t]*\t//' | head -150;
+            echo '--- tail ---'; tail -80 full.log | sed 's/^[^\t]*\t[^\t]*\t//'; echo '```'; } > body.md
+          head -c 60000 body.md > body2.md
+          num=$(gh issue list -R "$REPO" --search "CI build log in:title" --state open --json number -q '.[0].number')
+          if [ -z "$num" ]; then gh issue create -R "$REPO" --title "CI build log" --body-file body2.md; else gh issue comment "$num" -R "$REPO" --body-file body2.md; fi
