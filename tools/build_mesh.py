@@ -4,38 +4,17 @@ Run after tools/skeleton.py:   python3 tools/build_mesh.py
 """
 import struct, math, os
 import numpy as np
-from sniperlib import load_skeleton, MESH_PATH
+from sniperlib import load_skeleton, MESH_PATH, DATA
 
 sk, names, idx, parent, pos, tip = load_skeleton()
 prims = sk["prims"]
 
-def sdE(p, c, r):
-    q = p - c; k0 = np.linalg.norm(q / r, axis=-1); k1 = np.linalg.norm(q / (r * r), axis=-1)
-    return k0 * (k0 - 1) / np.maximum(k1, 1e-9)
-def sdRC(p, a, b, r1, r2):
-    ba = b - a; l2 = ba @ ba; rr = r1 - r2; a2 = l2 - rr * rr; il2 = 1 / l2
-    pa = p - a; y = pa @ ba; z = y - l2; xv = pa * l2 - np.outer(y, ba); x2 = (xv * xv).sum(-1)
-    y2 = y * y * l2; z2 = z * z * l2; k = np.sign(rr) * rr * rr * x2
-    out = (np.sqrt(np.maximum(x2 * a2 * il2, 0)) + y * rr) * il2 - r1
-    out = np.where(np.sign(y) * a2 * y2 < k, np.sqrt(x2 + y2) * il2 - r1, out)
-    out = np.where(np.sign(z) * a2 * z2 > k, np.sqrt(x2 + z2) * il2 - r2, out)
-    return out
-def smin(a, b, k):
-    h = np.maximum(k - np.abs(a - b), 0) / k; return np.minimum(a, b) - h * h * k * .25
-def sd(pr, p):
-    if pr["kind"] == "E": return sdE(p, np.array(pr["a"]), np.array(pr["r"]))
-    return sdRC(p, np.array(pr["a"]), np.array(pr["b"]), pr["r1"], pr["r2"])
-def field(p):
-    torso = np.full(len(p), 1e3); limbs = np.full(len(p), 1e3)
-    for pr in prims:
-        d = sd(pr, p)
-        if pr["torso"]: torso = smin(torso, d, .035)
-        else: limbs = smin(limbs, d, pr["k"])
-    return smin(torso, limbs, .016)
+from sniperlib import sdE, sdRC, smin, sd_prim as sd, sdf_field
+def field(p): return sdf_field(prims, p)
 
 # ---------------- Surface Nets ----------------
 h = .005
-lo = np.array([-.095, -.006, -.53]); hi = np.array([.095, .38, .31])
+lo = np.array([-.095, -.016, -.53]); hi = np.array([.095, .38, .31])
 n = np.ceil((hi - lo) / h).astype(int) + 1
 g = [lo[i] + np.arange(n[i]) * h for i in range(3)]
 P = np.stack(np.meshgrid(*g, indexing="ij"), -1).reshape(-1, 3)
@@ -149,7 +128,19 @@ def coat(p):
     c = GINGER * (1 - n * .8) + STRIPE * n * .8
     if y < .17 and n < .5: c = c * .6 + CREAM * .4                         # paler underside of flanks
     return c * (.88 + .14 * np.clip(y / .3, 0, 1))
-cols = np.array([coat(p) for p in verts])
+# coat pattern is painted in the original sculpt's space: carry each vertex back with its skin weights
+def to_old(P, Wt):
+    rt = sk.get("retarget")
+    if not rt: return P
+    out = np.zeros_like(P); tot = np.zeros(len(P))
+    for b, n in enumerate(names):
+        w = Wt[:, b]; m = w > 1e-4
+        if not m.any(): continue
+        r = rt[n]; Ainv = np.linalg.inv(np.array(r["A"]))
+        out[m] += w[m, None] * (np.array(r["o"]) + (P[m] - np.array(r["n"])) @ Ainv.T); tot[m] += w[m]
+    return out / np.maximum(tot, 1e-9)[:, None]
+verts_old = to_old(verts, W)
+cols = np.array([coat(p) for p in verts_old])
 # soften the colour edges a touch (1 smoothing pass on colour)
 avg = np.zeros_like(cols)
 for k in range(3): np.add.at(avg[:, k], nb_i, cols[nb_j, k])

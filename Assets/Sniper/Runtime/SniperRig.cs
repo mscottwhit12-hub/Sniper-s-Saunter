@@ -72,7 +72,7 @@ namespace Sniper
         }
 
         /// Builds the hierarchy. `mesh` lets the editor pass the saved mesh asset instead of d.mesh.
-        public static GameObject Build(Data d, Material mat, Mesh mesh = null)
+        public static GameObject Build(Data d, Material mat, Mesh mesh = null, Mesh bonesMesh = null, Material bonesMat = null)
         {
             var root = new GameObject("Sniper");
             var arm = new GameObject("Armature").transform; arm.SetParent(root.transform, false);
@@ -96,6 +96,18 @@ namespace Sniper
             smr.localBounds = new Bounds(new Vector3(0, 0, -0.05f), new Vector3(0.6f, 0.9f, 1.2f));
             smr.sharedMaterial = mat;
             smr.shadowCastingMode = ShadowCastingMode.On;
+            if (bonesMesh != null)
+            {
+                // real cat skeleton (each bone rigid on its rig bone), shown by SkeletonView
+                var bgo = new GameObject("SniperBones");
+                bgo.transform.SetParent(root.transform, false);
+                var b = bgo.AddComponent<SkinnedMeshRenderer>();
+                b.sharedMesh = bonesMesh; b.bones = bones; b.rootBone = bones[0];
+                b.quality = SkinQuality.Bone1; b.localBounds = smr.localBounds;
+                b.sharedMaterial = bonesMat != null ? bonesMat : mat;
+                b.shadowCastingMode = ShadowCastingMode.On;
+                b.enabled = false;
+            }
             return root;
         }
     }

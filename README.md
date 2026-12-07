@@ -76,3 +76,11 @@ forearm, carpus, paw), 2×(femur, tibia, tarsus, paw), 8 tail = 35 bones.
 - The mesh generator was ported to Python and rendered offline (`docs/sniper-mesh-preview.png`).
 - The gait timing was checked with a sagittal reach simulation (`docs/gait_reach_check.py`):
   all 8 locomotion styles keep every planted paw within leg reach (0 mm IK clamp) at steady speed.
+
+## Credits
+
+- Skeleton reference and in-game skeleton view: **"Feline Skeleton Dec"** by **westerly**
+  (https://sketchfab.com/3d-models/feline-skeleton-dec-a5d0bb8f55dc4f49b103cd20d65e0b17),
+  licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/). Changes: split into bones, decimated,
+  scaled to Sniper, skull re-posed level and the tail laid along Sniper's rig (`tools/import_skeleton.py`,
+  `tools/build_bones.py`). Sniper's rig joints and fur are fitted to it (`tools/skeleton.py`).

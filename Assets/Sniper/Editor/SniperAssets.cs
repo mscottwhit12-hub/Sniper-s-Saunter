@@ -27,6 +27,9 @@ namespace Sniper.EditorTools
         public Phases phases; public PhysCfg physics; public WalkCurve[] curves;
     }
 
+    [Serializable] public class SkelJoint { public string bone, type; public float[] min, max; }
+    [Serializable] public class SkelJoints { public SkelJoint[] joint_list; }
+
     [InitializeOnLoad]
     public static class SniperAssets
     {
@@ -39,6 +42,10 @@ namespace Sniper.EditorTools
         public const string MeshPath = Gen + "/SniperMesh.asset";
         public const string SkinMatPath = Gen + "/SniperSkin.mat";
         public const string WorldMatPath = Gen + "/World.mat";
+        public const string BonesBytes = "Assets/Sniper/Data/SniperBones.bytes";
+        public const string BonesMeshPath = Gen + "/SniperBones.asset";
+        public const string BonesMatPath = Gen + "/SniperBones.mat";
+        public const string GhostMatPath = Gen + "/SniperGhost.mat";
         const string HashFile = "Library/SniperWalkJson.hash";
 
         static SniperAssets()
@@ -96,7 +103,39 @@ namespace Sniper.EditorTools
             var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(CtrlPath);
             if (ctrl == null) ctrl = AnimatorController.CreateAnimatorControllerAtPathWithClip(CtrlPath, clip);
 
-            var go = SniperRig.Build(rig, skin, mesh);
+            // real skeleton for the skeleton view (X)
+            Mesh bonesMesh = null; Material bonesMat = null, ghost = null;
+            if (File.Exists(BonesBytes))
+            {
+                var bd = SniperRig.Load(File.ReadAllBytes(BonesBytes)); bd.mesh.name = "SniperBones";
+                bonesMesh = AssetDatabase.LoadAssetAtPath<Mesh>(BonesMeshPath);
+                if (bonesMesh == null) { bonesMesh = bd.mesh; AssetDatabase.CreateAsset(bonesMesh, BonesMeshPath); }
+                else { EditorUtility.CopySerialized(bd.mesh, bonesMesh); bonesMesh.name = "SniperBones"; }
+                bonesMat = EnsureMat(BonesMatPath, "Sniper/VertexColorLit", Color.white);
+                if (bonesMat.HasProperty("_Spec")) bonesMat.SetFloat("_Spec", 0.25f);
+                if (bonesMat.HasProperty("_Rim")) bonesMat.SetFloat("_Rim", 0.05f);
+                ghost = EnsureMat(GhostMatPath, "Sniper/Ghost", Color.white);
+            }
+            var go = SniperRig.Build(rig, skin, mesh, bonesMesh, bonesMat);
+            if (bonesMesh != null)
+            {
+                var sv = go.AddComponent<SkeletonView>();
+                sv.fur = go.transform.Find("SniperMesh").GetComponent<SkinnedMeshRenderer>();
+                sv.bones = go.transform.Find("SniperBones").GetComponent<SkinnedMeshRenderer>();
+                sv.furMat = skin; sv.ghostMat = ghost;
+            }
+            // joint linkages (type + range of motion) from skeleton.json
+            var jl = go.AddComponent<JointLimits>();
+            var sj = JsonUtility.FromJson<SkelJoints>(File.ReadAllText("Assets/Sniper/Data/skeleton.json"));
+            if (sj != null && sj.joint_list != null)
+            {
+                jl.joints = new JointLimits.Joint[sj.joint_list.Length];
+                for (int i = 0; i < jl.joints.Length; i++)
+                {
+                    var q = sj.joint_list[i];
+                    jl.joints[i] = new JointLimits.Joint { bone = q.bone, type = q.type, min = new Vector3(q.min[0], q.min[1], q.min[2]), max = new Vector3(q.max[0], q.max[1], q.max[2]) };
+                }
+            }
             var anim = go.AddComponent<Animator>();
             anim.runtimeAnimatorController = ctrl;
             anim.applyRootMotion = false;

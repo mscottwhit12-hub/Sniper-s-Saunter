@@ -8,7 +8,7 @@ from sniperlib import *
 out = sys.argv[1]; os.makedirs(out, exist_ok=True)
 ts = [float(x) for x in sys.argv[2:]] or [0.0]
 sk, names, idx, parent, pos, tip = load_skeleton(); sl.PARENT_CACHE = parent
-walk = load_walk(); T = walk["period"]; mesh = load_mesh(); F = mesh["f"]; FPS = 60
+walk = load_walk(); T = walk["period"]; mesh = load_mesh(os.environ.get("MESH")); F = mesh["f"]; FPS = 60
 frames = []
 for t0 in ts:
     phys = Physics(walk, names, idx, parent, pos, tip)

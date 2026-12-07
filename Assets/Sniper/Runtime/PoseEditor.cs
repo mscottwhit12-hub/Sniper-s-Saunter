@@ -33,6 +33,7 @@ namespace Sniper
         public string saved;
         public OverlaySettings overlay = new OverlaySettings();
         public PhysicsTuning physics = new PhysicsTuning();
+        public bool limits = true;   // edits were clamped to the joints' range of motion
         public List<CorrectionBone> bones = new List<CorrectionBone>();
     }
 
@@ -54,7 +55,7 @@ namespace Sniper
 
         struct Key { public float t; public Vector3 e, p; }   // rotation offset (deg, bone-local), move (metres, Sniper's body space)
         public PhysicsTuning tuning = new PhysicsTuning();
-        PhysicsTuning authored; WalkPhysics phys;
+        PhysicsTuning authored; WalkPhysics phys; JointLimits limits; bool limitsOn = true, clampedNow;
         bool moveMode, showPhysics = true; Vector2 scroll;
         readonly Dictionary<string, Vector3> posBase = new Dictionary<string, Vector3>(), posWritten = new Dictionary<string, Vector3>();
         readonly Dictionary<string, List<Key>> keys = new Dictionary<string, List<Key>>();
@@ -97,7 +98,7 @@ namespace Sniper
                 period = anim.runtimeAnimatorController.animationClips[0].length;
             foreach (var t in GetComponentsInChildren<Transform>(true)) bones[t.name] = t;
             if (white == null) { white = new Texture2D(1, 1); white.SetPixel(0, 0, Color.white); white.Apply(); }
-            phys = GetComponent<WalkPhysics>();
+            phys = GetComponent<WalkPhysics>(); limits = GetComponent<JointLimits>();
             if (phys != null)
             { authored = ReadPhysics(); tuning = ReadPhysics(); }
             Load();
@@ -116,7 +117,7 @@ namespace Sniper
             }
             else if (anim != null) anim.speed = 1f;
 
-            float t = ClipTime;
+            float t = ClipTime; clampedNow = false;
             animated.Clear();
             foreach (var kv in bones)
             {
@@ -127,7 +128,9 @@ namespace Sniper
             {
                 if (kv.Value.Count == 0 || !bones.TryGetValue(kv.Key, out var tr)) continue;
                 Eval(kv.Value, t, out var er, out _);
-                tr.localRotation = tr.localRotation * Quaternion.Euler(er);
+                var q = tr.localRotation * Quaternion.Euler(er);
+                if (limits != null && limitsOn && limits.Clamp(kv.Key, ref q) && kv.Key == selected) clampedNow = true;
+                tr.localRotation = q;
             }
             // moves are in Sniper's body space (X side, Y up, Z forward); applied after all rotations
             foreach (var kv in keys)
@@ -197,7 +200,7 @@ namespace Sniper
         // ---------------------------------------------------------------- persistence / export
         CorrectionFile ToFile()
         {
-            var f = new CorrectionFile { period = period, saved = DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture), overlay = overlay };
+            var f = new CorrectionFile { period = period, saved = DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture), overlay = overlay, limits = limitsOn };
             if (phys != null)
             {
                 tuning.changed = PhysicsChanged(); tuning.baseline = BaselineKey();
@@ -322,6 +325,15 @@ namespace Sniper
                 if (GUILayout.Toggle(!moveMode, " Rotate", GUI.skin.button)) moveMode = false;
                 if (GUILayout.Toggle(moveMode, " Move", GUI.skin.button)) moveMode = true;
                 GUILayout.EndHorizontal();
+                var jl = limits != null ? limits.Get(selected) : null;
+                if (jl != null && bones.TryGetValue(selected, out var jtr))
+                {
+                    var je = JointLimits.Euler(jtr.localRotation);
+                    GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "Joint: {0}. Bend {1:0} deg (range {2:0} to {3:0}), sideways {4:0} (+-{5:0}), twist {6:0} (+-{7:0})",
+                        jl.type, je.x, jl.min.x, jl.max.x, je.y, jl.max.y, je.z, jl.max.z), Small());
+                    if (clampedNow) GUILayout.Label("<color=#ffb040>At the joint's limit: a cat's joint can't go further.</color>", Rich());
+                }
+                limitsOn = GUILayout.Toggle(limitsOn, " Keep joints inside a cat's range of motion");
                 GUILayout.Label("Rotation offset at this time (deg)", Small());
                 var cur = CurrentOffset(selected);
                 var nx = Slider("X (nod / bend)", cur.x); var ny = Slider("Y (turn)", cur.y); var nz = Slider("Z (tilt)", cur.z);

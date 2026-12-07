@@ -26,6 +26,14 @@ def ev(keys, t):
 
 sk, names, idx, parent, pos, tip = load_skeleton()
 stride = 4 if corr.get("format") == "sniper-corrections-1" else 7
+JL = sk.get("joints", {})
+def clamp_joint(bone, R):
+    """local Euler of R, clamped to the joint's range of motion like the game's pose editor (JointLimits.Clamp)"""
+    e = np.array(R_to_euler(R), float)
+    alt = (np.array([180 - e[0], e[1] + 180, e[2] + 180]) + 180) % 360 - 180
+    if abs(alt[1]) + abs(alt[2]) < abs(e[1]) + abs(e[2]): e = alt
+    if bone in JL and corr.get("limits", True): e = np.clip(e, JL[bone]["min"], JL[bone]["max"])
+    return R_to_euler(euler_to_R(e))
 curves = {(c["bone"], c["prop"]): c for c in walk["curves"]}
 times = np.arange(nk) * T / nk
 moves = []
@@ -39,7 +47,7 @@ for b in corr["bones"]:
     for t in times:
         e = [hermite(np.array(curves[(b["bone"], "localEulerAnglesRaw." + a)]["k"]).reshape(-1, 4), t)
              if (b["bone"], "localEulerAnglesRaw." + a) in curves else 0.0 for a in "xyz"]
-        E.append(R_to_euler(euler_to_R(e) @ euler_to_R(ev(kr, t))))
+        E.append(clamp_joint(b["bone"], euler_to_R(e) @ euler_to_R(ev(kr, t))))
     E = np.degrees(np.unwrap(np.radians(np.array(E)), axis=0))
     for c, a in enumerate("xyz"):
         keys = cyclic_keys(times, E[:, c], T)

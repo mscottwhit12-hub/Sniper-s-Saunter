@@ -100,9 +100,9 @@ def normals(V, F):
 
 MESH_PATH = os.path.join(ROOT, "Assets", "Sniper", "Data", "SniperMesh.bytes")
 
-def load_mesh():
+def load_mesh(path=None):
     import struct
-    with open(MESH_PATH, "rb") as f: b = f.read()
+    with open(path or MESH_PATH, "rb") as f: b = f.read()
     o = 0
     def rd(fmt):
         nonlocal o; r = struct.unpack_from("<" + fmt, b, o); o += struct.calcsize("<" + fmt); return r
@@ -282,3 +282,29 @@ class Physics:
             Rp = newW[pi] if pi in newW else Rw[pi]
             L[i] = Rp.T @ newW[i]
         return L
+
+
+# ---------------- body volumes (signed distance), shared by build_mesh and build_bones ----------------
+def sdE(p, c, r):
+    q = p - c; k0 = np.linalg.norm(q / r, axis=-1); k1 = np.linalg.norm(q / (r * r), axis=-1)
+    return k0 * (k0 - 1) / np.maximum(k1, 1e-9)
+def sdRC(p, a, b, r1, r2):
+    ba = b - a; l2 = ba @ ba; rr = r1 - r2; a2 = l2 - rr * rr; il2 = 1 / l2
+    pa = p - a; y = pa @ ba; z = y - l2; xv = pa * l2 - np.outer(y, ba); x2 = (xv * xv).sum(-1)
+    y2 = y * y * l2; z2 = z * z * l2; k = np.sign(rr) * rr * rr * x2
+    out = (np.sqrt(np.maximum(x2 * a2 * il2, 0)) + y * rr) * il2 - r1
+    out = np.where(np.sign(y) * a2 * y2 < k, np.sqrt(x2 + y2) * il2 - r1, out)
+    out = np.where(np.sign(z) * a2 * z2 > k, np.sqrt(x2 + z2) * il2 - r2, out)
+    return out
+def smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0) / k; return np.minimum(a, b) - h * h * k * .25
+def sd_prim(pr, p):
+    if pr["kind"] == "E": return sdE(p, np.array(pr["a"]), np.array(pr["r"]))
+    return sdRC(p, np.array(pr["a"]), np.array(pr["b"]), pr["r1"], pr["r2"])
+def sdf_field(prims, p):
+    torso = np.full(len(p), 1e3); limbs = np.full(len(p), 1e3)
+    for pr in prims:
+        d = sd_prim(pr, p)
+        if pr["torso"]: torso = smin(torso, d, .035)
+        else: limbs = smin(limbs, d, pr["k"])
+    return smin(torso, limbs, .016)
