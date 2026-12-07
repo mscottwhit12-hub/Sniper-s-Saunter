@@ -70,7 +70,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" -q '.jobs[] | select(.name=="build") | .id')
-          gh api "repos/$REPO/actions/jobs/$job/logs" > full.log 2>&1 || true
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/jobs/$job/logs" | sed "s/\x1b\[[0-9;]*m//g" > full.log || true
           { echo "Run ${{ github.run_id }} on ${{ github.sha }} failed."; echo; echo '```';
             grep -E "error CS|Error|error:|Exception|LICENSE|license|activation|Shader error" full.log | sed 's/^[0-9TZ:.-]* //' | head -150;
             echo '--- tail ---'; tail -80 full.log | sed 's/^[0-9TZ:.-]* //'; echo '```'; } > body.md
