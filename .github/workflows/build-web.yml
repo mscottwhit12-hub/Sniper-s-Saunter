@@ -47,8 +47,8 @@ jobs:
         run: |
           sudo chown -R "$USER" build
           cd build/WebGL/Sniper
-          zip -qr "$GITHUB_WORKSPACE/Sniper-Web.zip" .
-          ls -la "$GITHUB_WORKSPACE/Sniper-Web.zip"
+          zip -qr "$GITHUB_WORKSPACE/game.zip" .
+          ls -la "$GITHUB_WORKSPACE/game.zip"
 
       - name: Publish as latest release
         uses: softprops/action-gh-release@v2
@@ -56,7 +56,7 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Sniper web build ${{ github.run_number }}
           body: "Web build of ${{ github.sha }}. Unzip and serve index.html (WebGPU with WebGL 2 fallback)."
-          files: Sniper-Web.zip
+          files: game.zip
           make_latest: "true"
 
   report-failure:
