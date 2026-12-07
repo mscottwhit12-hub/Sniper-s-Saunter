@@ -11,8 +11,16 @@ Run:  python3 tools/skeleton.py
 import json, math, os
 
 bones = []   # (name, parent, pos, tip)
+# Loin length: the lumbar spine is compressed to 82% and everything behind it moves forward 3 cm,
+# which closes the gap between front and hind legs (side-view comparison with real cats / Sniper's photos).
+LOIN = 0.82
+def zmap(z):
+    if z >= -0.004: return z
+    if z >= -0.170: return -0.004 + (z + 0.004) * LOIN
+    return z + (0.166 - 0.166 * LOIN)
+def M(p): return [float(p[0]), float(p[1]), float(zmap(p[2]))]
 def add(name, parent, pos, tip=None):
-    bones.append([name, parent, list(map(float, pos)), None if tip is None else list(map(float, tip))])
+    bones.append([name, parent, M(pos), None if tip is None else M(tip)])
 
 def S(s, x, y, z): return (s * x, y, z)
 
@@ -72,21 +80,22 @@ assert len(set(names)) == len(names)
 # ---- body volumes (signed-distance primitives) ----
 prims = []
 def E(c, r, bind, torso=False, tau=0.006, k=0.010):
-    prims.append(dict(kind="E", a=list(c), r=list(r), bind=bind, torso=torso, tau=tau, k=k))
+    prims.append(dict(kind="E", a=M(c), r=list(r), bind=bind, torso=torso, tau=tau, k=k))
 def C(a, b, r1, r2, bind, tau=0.006, k=0.010):
+    # bone points (P, T) are already mapped; explicit coordinates get mapped here (zmap is idempotent only for z >= -0.004)
     prims.append(dict(kind="C", a=list(a), b=list(b), r1=r1, r2=r2, bind=bind, torso=False, tau=tau, k=k))
 P = {b[0]: b[2] for b in bones}
 T = {b[0]: b[3] for b in bones}
 torso_chain = ["Pelvis"] + ["Lumbar%d" % i for i in range(6, 0, -1)] + ["Thoracic%d" % i for i in range(5, 0, -1)] + ["Neck4"]
 neck_chain = ["Thoracic1", "Neck4", "Neck3", "Neck2", "Neck1", "Head"]
 # Sniper is a solid, well-fed orange tom: slightly fuller trunk than the generic cat
-E((0, 0.188, 0.080), (0.066, 0.071, 0.092), torso_chain, True, 0.010)   # chest: wide shoulder block (front video)
-E((0, 0.190, -0.040), (0.057, 0.062, 0.098), torso_chain, True, 0.010)
-E((0, 0.185, -0.160), (0.059, 0.061, 0.062), torso_chain, True, 0.010)
-E((0, 0.146, -0.100), (0.045, 0.036, 0.062), ["Belly"], True, 0.010)
-C((0, 0.222, 0.120), (0, 0.272, 0.180), 0.043, 0.037, neck_chain, 0.009)
-E((0, 0.292, 0.215), (0.050, 0.041, 0.043), ["Head"])            # round, wide tom head
-E((0, 0.278, 0.224), (0.056, 0.031, 0.033), ["Head"])            # full cheeks
+E((0, 0.188, 0.070), (0.064, 0.071, 0.086), torso_chain, True, 0.010)   # chest: wide shoulder block (front video)
+E((0, 0.195, -0.040), (0.050, 0.057, 0.084), torso_chain, True, 0.010)   # loin: shorter, waist tucked up
+E((0, 0.187, -0.160), (0.057, 0.058, 0.058), torso_chain, True, 0.010)   # croup
+E((0, 0.152, -0.100), (0.042, 0.029, 0.052), ["Belly"], True, 0.010)     # small primordial pouch
+C((0, 0.188, 0.124), (0, 0.266, 0.184), 0.047, 0.035, neck_chain, 0.009) # neck: thick base flowing out of the shoulders
+E((0, 0.292, 0.215), (0.047, 0.040, 0.043), ["Head"])            # round, wide tom head
+E((0, 0.278, 0.224), (0.052, 0.030, 0.032), ["Head"])            # full cheeks
 E((0, 0.274, 0.253), (0.021, 0.014, 0.017), ["Head"])           # upper muzzle / whisker pads
 E((0, 0.259, 0.240), (0.026, 0.011, 0.026), ["Jaw"])            # lower jaw
 E((0, 0.257, 0.248), (0.013, 0.010, 0.012), ["Jaw"])            # chin
@@ -117,7 +126,7 @@ out = dict(
     prims=prims,
     ears=dict(L=dict(inner=S(-1, .015, .318, .214), outer=S(-1, .051, .299, .209), back=S(-1, .033, .312, .191), mid=S(-1, .039, .333, .204), apex=S(-1, .047, .351, .202), cup=S(-1, .035, .321, .206)),
               R=dict(inner=S(1, .015, .318, .214), outer=S(1, .051, .299, .209), back=S(1, .033, .312, .191), mid=S(1, .039, .333, .204), apex=S(1, .047, .351, .202), cup=S(1, .035, .321, .206))),
-    eyes=dict(L=S(-1, 0.022, 0.290, 0.250), R=S(1, 0.022, 0.290, 0.250), radius=0.0088),
+    eyes=dict(L=S(-1, 0.021, 0.290, 0.247), R=S(1, 0.021, 0.290, 0.247), radius=0.0085),
 )
 path = os.path.join(os.path.dirname(__file__), "..", "Assets", "Sniper", "Data", "skeleton.json")
 with open(path, "w") as f: json.dump(out, f, indent=1)

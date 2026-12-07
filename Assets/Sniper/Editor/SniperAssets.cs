@@ -17,7 +17,8 @@ namespace Sniper.EditorTools
     [Serializable] public class Spring { public float[] stiff; public float damp; }
     [Serializable] public class Spring1 { public float stiff; public float damp; }
     [Serializable] public class HeadCfg { public float steady; public float smooth; }
-    [Serializable] public class PhysCfg { public Spring tail; public Spring1 ears; public Spring1 belly; public HeadCfg head; }
+    [Serializable] public class SpineCfg { public float[] stiff; public float damp; public float[] gain; public float yaw, pitch, roll; }
+    [Serializable] public class PhysCfg { public Spring tail; public Spring1 ears; public Spring1 belly; public HeadCfg head; public SpineCfg spine; public bool legLock; }
     [Serializable] public class Phases { public float LH, LF, RH, RF; }
     [Serializable]
     public class WalkData
@@ -124,6 +125,13 @@ namespace Sniper.EditorTools
                 if (p.ears != null) { phys.earStiffness = p.ears.stiff; phys.earDamping = p.ears.damp; }
                 if (p.belly != null) { phys.bellyStiffness = p.belly.stiff; phys.bellyDamping = p.belly.damp; }
                 if (p.head != null) { phys.headSteady = p.head.steady; phys.headSmooth = p.head.smooth; }
+                if (p.spine != null && p.spine.stiff != null && p.spine.stiff.Length == 4)
+                {
+                    phys.spineWave = true; phys.spineStiffness = p.spine.stiff; phys.spineDamping = p.spine.damp; phys.spineGain = p.spine.gain;
+                    phys.waveYaw = p.spine.yaw; phys.wavePitch = p.spine.pitch; phys.waveRoll = p.spine.roll;
+                }
+                else phys.spineWave = false;
+                phys.legLock = p.legLock;
             }
         }
 
@@ -204,7 +212,9 @@ namespace Sniper.EditorTools
                     tail = new Spring { stiff = phys.tailStiffness, damp = phys.tailDamping },
                     ears = new Spring1 { stiff = phys.earStiffness, damp = phys.earDamping },
                     belly = new Spring1 { stiff = phys.bellyStiffness, damp = phys.bellyDamping },
-                    head = new HeadCfg { steady = phys.headSteady, smooth = phys.headSmooth }
+                    head = new HeadCfg { steady = phys.headSteady, smooth = phys.headSmooth },
+                    spine = phys.spineWave ? new SpineCfg { stiff = phys.spineStiffness, damp = phys.spineDamping, gain = phys.spineGain, yaw = phys.waveYaw, pitch = phys.wavePitch, roll = phys.waveRoll } : null,
+                    legLock = phys.legLock
                 };
             }
             walk.note = "Saved from Unity Edit Walk scene " + DateTime.Now.ToString("yyyy-MM-dd HH:mm");

@@ -126,7 +126,7 @@ def coat(p):
     if z > .262 and y > .268 and ax < .009: return PINK                     # nose leather
     muzzle = z > .236 and y < .277 and ax < .026
     chin = z > .2 and y < .262
-    bib = z > .09 and z < .235 and y < .255 and ax < .035 - (y - .2) * .2
+    bib = z > .09 and z < .235 and y < .212 + (z - .09) * .40 and ax < .035 - (y - .2) * .2   # underside of the neck only
     chest = z > -.02 and y < .17 and ax < .042
     belly = y < .150 and z > -.16 and ax < .040
     fleg = z > .06 and y < .15 and (x * np.sign(x) < .06)                   # front legs white
@@ -203,14 +203,14 @@ def sphere(c, r, nu=10, nvv=8, scale=(1, 1, 1)):
     out = (vs[fs].mean(1) - c)
     bad = (nn * out).sum(1) < 0; fs[bad] = fs[bad][:, [0, 2, 1]]
     return vs, fs
-EYE = np.array([.80, .66, .22]); PUPIL = np.array([.04, .03, .02])
+EYE = np.array([.62, .58, .22]); PUPIL = np.array([.03, .03, .02])
 er = sk["eyes"]["radius"]
 for side, sgn in (("L", -1), ("R", 1)):
     c = np.array(sk["eyes"][side])
     v, f = sphere(c, er)
     add_part(v, f, EYE, [wrow({"Head": 1})] * len(v))
     d = np.array([sgn * math.sin(math.radians(28)), 0, math.cos(math.radians(28))])
-    v, f = sphere(c + d * er * .72, er * .5, 8, 6, (.35, 1.45, .35))
+    v, f = sphere(c + d * er * .70, er * .55, 8, 6, (.55, 1.45, .40))
     add_part(v, f, PUPIL, [wrow({"Head": 1})] * len(v))
 
 V = np.concatenate(V); C = np.concatenate(C); T = np.concatenate(T); W = np.concatenate(Wl)

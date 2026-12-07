@@ -174,6 +174,29 @@ def eval_clip(walk, names, idx, pos, t):
     return L, offs
 PARENT_CACHE = None
 
+def ypr(R):
+    """yaw, pitch(+ = nose down), roll of a root-space rotation, degrees (same as WalkPhysics.YPR)."""
+    F = R[:, 2]; X = R[:, 0]
+    return np.degrees([math.atan2(F[0], F[2]), -math.asin(max(-1, min(1, F[1]))), math.asin(max(-1, min(1, X[1])))])
+
+def two_bone_lock(parent, pos, L, offs, up, lo, hand, Wt, Rh, E0):
+    """Re-aim upper/lower bones so `hand` returns to world point Wt with world rotation Rh; elbow plane from E0."""
+    Rw, Pw = fk(parent, pos, L, offs)
+    S = Pw[up]; a = np.linalg.norm(pos[lo] - pos[up]); b = np.linalg.norm(pos[hand] - pos[lo])
+    d = Wt - S; dist = np.linalg.norm(d); dc = min(max(dist, abs(a - b) + 1e-4), a + b - 1e-4); u = d / dist
+    pole = (E0 - S); pp = pole - np.dot(pole, u) * u; n = np.linalg.norm(pp)
+    pp = pp / n if n > 1e-9 else np.array([0, 0, -1.0])
+    ca = (a * a + dc * dc - b * b) / (2 * a * dc)
+    E = S + a * (ca * u + math.sqrt(max(0, 1 - ca * ca)) * pp)
+    Rup = from_to(Pw[lo] - S, E - S) @ Rw[up]
+    L[up] = Rw[parent[up]].T @ Rup
+    Rw, Pw = fk(parent, pos, L, offs)
+    Rlo = from_to(Pw[hand] - Pw[lo], Wt - Pw[lo]) @ Rw[lo]
+    L[lo] = Rw[parent[lo]].T @ Rlo
+    Rw, Pw = fk(parent, pos, L, offs)
+    L[hand] = Rw[parent[hand]].T @ Rh
+    return L
+
 class Physics:
     """Spring chains (tail, ears, belly) + head steadying, in root space. Same maths as WalkPhysics.cs."""
     def __init__(self, walk, names, idx, parent, pos, tip):
@@ -184,9 +207,54 @@ class Physics:
         for s in "LR": self.chains.append((idx["Ear2" + s], self.cfg["ears"]["stiff"], self.cfg["ears"]["damp"]))
         self.chains.append((idx["Belly"], self.cfg["belly"]["stiff"], self.cfg["belly"]["damp"]))
         self.state = {}; self.headF = None
+        sp = self.cfg.get("spine")
+        if not sp or len(sp.get("stiff") or []) != 4: sp = None
+        self.spine = ["Lumbar%d" % i for i in range(6, 0, -1)] + ["Thoracic%d" % i for i in range(5, 0, -1)] + ["Neck%d" % i for i in range(4, 0, -1)] + ["Head"]
+        self.anchor = [3, 8, 11, 15]           # stage nodes along that list: Lumbar3, Thoracic3, Neck4, Head
+        self.wave = np.zeros((4, 3)); self.waveV = np.zeros((4, 3)); self.waveInit = False
+        self.spcfg = sp; self.legLock = self.cfg.get("legLock", False)
+    def spine_wave(self, L, offs, dt):
+        """Pelvis leads; a chain of spring-damped stages (loin, chest, neck base, head) follows it with lag.
+        Each stage chases the one behind it, so yaw/roll/pitch travel forward along the body as a wave."""
+        parent, pos, idx, c = self.parent, self.pos, self.idx, self.spcfg
+        Rw, Pw = fk(parent, pos, L, offs)
+        drv = ypr(Rw[idx["Pelvis"]])
+        if self.legLock:
+            lock = []
+            for s_ in "LR":
+                up, lo, hd = idx["Humerus" + s_], idx["Forearm" + s_], idx["Carpal" + s_]
+                lock.append((up, lo, hd, Pw[hd].copy(), Rw[hd].copy(), Pw[lo].copy()))
+        if not self.waveInit:
+            self.wave[:] = drv; self.waveV[:] = 0; self.waveInit = True; self.drvPrev = drv.copy()
+        n = max(1, int(math.ceil(dt * 120 - 1e-6))); hh = dt / n
+        for s_ in range(n):
+            target = self.drvPrev + (drv - self.drvPrev) * ((s_ + 1) / n)
+            for k in range(4):
+                tgt = target if k == 0 else self.wave[k - 1]
+                kk = c["stiff"][k]; cc = 2 * c["damp"] * math.sqrt(kk)
+                a = kk * (tgt - self.wave[k]) - cc * self.waveV[k]
+                self.waveV[k] = self.waveV[k] + a * hh; self.wave[k] = self.wave[k] + self.waveV[k] * hh
+        self.drvPrev = drv.copy()
+        ch = np.array([c["yaw"], c["pitch"], c["roll"]])
+        A = [np.zeros(3)] + [c["gain"][k] * ch * (self.wave[k] - drv) for k in range(4)]   # added world angle at pelvis + anchors
+        nodes = [-1] + self.anchor
+        prev = np.zeros(3)
+        for j, name in enumerate(self.spine):
+            for q in range(4):
+                if nodes[q] <= j <= nodes[q + 1]:
+                    f = (j - nodes[q]) / (nodes[q + 1] - nodes[q]); cur = A[q] + (A[q + 1] - A[q]) * f; break
+            dlt = cur - prev; prev = cur
+            i = idx[name]
+            L[i] = L[i] @ euler_to_R([dlt[1], dlt[0], dlt[2]])
+        if self.legLock:
+            for (up, lo, hd, W0, R0, E0) in lock:
+                L = two_bone_lock(parent, pos, L, offs, up, lo, hd, W0, R0, E0)
+        return L
+
     def step(self, L, offs, dt):
         parent, pos, tip = self.parent, self.pos, self.tip
         h = idx_head = self.idx["Head"]
+        if self.spcfg: L = self.spine_wave(L, offs, dt)
         Rw, Pw = fk(parent, pos, L, offs)
         Ha = Rw[h]
         if self.headF is None: self.headF = Ha

@@ -68,7 +68,8 @@ for f in range(len(frames)):
     cams.append([
         dict(eye=[-1.05, .17, z - .02], target=[0, .16, z - .02], fov=26, x=0, y=0, w=640, h=360),
         dict(eye=[0.0, .13, z + 1.25], target=[0, .15, z], fov=24, x=640, y=0, w=640, h=360),
-        dict(eye=[.75, .45, z - .85], target=[0, .14, z - .03], fov=28, x=0, y=360, w=640, h=360),
+        (dict(eye=[0.001, 1.3, z - .02], target=[0, 0, z - .02], fov=26, x=0, y=360, w=640, h=360) if os.environ.get("TOPVIEW") else
+         dict(eye=[.75, .45, z - .85], target=[0, .14, z - .03], fov=28, x=0, y=360, w=640, h=360)),
         dict(eye=[0.0, .08, z + 2.5], target=[0, .14, z], fov=14, x=640, y=360, w=640, h=360),
     ])
 with open(os.path.join(out, "mesh.bin"), "wb") as fo:
