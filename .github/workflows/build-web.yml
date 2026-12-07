@@ -69,10 +69,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh run view ${{ github.run_id }} -R "$REPO" --log-failed > full.log || true
+          job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" -q '.jobs[] | select(.name=="build") | .id')
+          gh api "repos/$REPO/actions/jobs/$job/logs" > full.log 2>&1 || true
           { echo "Run ${{ github.run_id }} on ${{ github.sha }} failed."; echo; echo '```';
-            grep -E "error CS|Error|error:|Exception|LICENSE|license|activation|Shader error" full.log | sed 's/^[^\t]*\t[^\t]*\t//' | head -150;
-            echo '--- tail ---'; tail -80 full.log | sed 's/^[^\t]*\t[^\t]*\t//'; echo '```'; } > body.md
+            grep -E "error CS|Error|error:|Exception|LICENSE|license|activation|Shader error" full.log | sed 's/^[0-9TZ:.-]* //' | head -150;
+            echo '--- tail ---'; tail -80 full.log | sed 's/^[0-9TZ:.-]* //'; echo '```'; } > body.md
           head -c 60000 body.md > body2.md
           num=$(gh issue list -R "$REPO" --search "CI build log in:title" --state open --json number -q '.[0].number')
           if [ -z "$num" ]; then gh issue create -R "$REPO" --title "CI build log" --body-file body2.md; else gh issue comment "$num" -R "$REPO" --body-file body2.md; fi
