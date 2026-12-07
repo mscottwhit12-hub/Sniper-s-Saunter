@@ -63,12 +63,12 @@ namespace Sniper.EditorTools
             var cat = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
             cat.name = "Sniper";
 
-            // camera estimated from the reference video: lens ~8 cm off the floor, level, cat ~0.8 m away (frames used)
+            // camera estimated from the reference video: lens ~8 cm off the floor, level, face ~0.95 m away (frames used)
             var camGo = new GameObject("Reference Camera") { tag = "MainCamera" };
             var cam = camGo.AddComponent<Camera>();
             cam.fieldOfView = 42f; cam.nearClipPlane = 0.02f;
             cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.70f, 0.78f, 0.86f);
-            camGo.transform.position = new Vector3(0, 0.08f, 0.8f);
+            camGo.transform.position = new Vector3(0, 0.08f, 1.15f);
             camGo.transform.rotation = Quaternion.Euler(0, 180, 0);
 
             // overlay quad: the atlas cells are crops of the 640x360 video (x 240-440, y 20-280)

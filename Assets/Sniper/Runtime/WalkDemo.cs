@@ -74,7 +74,7 @@ namespace Sniper
             Vector3 c = cat.transform.position;
             switch (view)
             {
-                case 1: Place(c + new Vector3(0, 0.08f, 0.8f), c + new Vector3(0, 0.08f, 0), 42f); break;   // reference video: lens 8 cm up, level, ~0.8 m, 42 deg
+                case 1: Place(c + new Vector3(0, 0.08f, 1.15f), c + new Vector3(0, 0.08f, 0), 42f); break;   // reference video: lens 8 cm up, level, face ~0.95 m away, 42 deg
                 case 2: Place(c + new Vector3(-1.1f, 0.18f, -0.02f), c + new Vector3(0, 0.16f, -0.02f), 30f); break;
                 case 3: Place(c + new Vector3(0.8f, 0.45f, -0.9f), c + new Vector3(0, 0.14f, -0.03f), 32f); break;
                 case 4: Place(c + new Vector3(0.0f, 0.14f, 0.8f), c + new Vector3(0, 0.16f, 0), 32f); break;
