@@ -47,7 +47,7 @@ Shader "Sniper/VertexColorLit"
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
                 o.normalWS = TransformObjectToWorldNormal(i.normalOS);
-                o.color = i.color * _Tint;
+                o.color = half4(pow(max(i.color.rgb, 0.0h), 2.2h), i.color.a) * _Tint;   // vertex colours are authored in sRGB; project is Linear
                 o.fog = ComputeFogFactor(p.positionCS.z);
                 return o;
             }
