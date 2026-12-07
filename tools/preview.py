@@ -10,7 +10,7 @@ from sniperlib import *
 out = sys.argv[1]; os.makedirs(out, exist_ok=True)
 sk, names, idx, parent, pos, tip = load_skeleton(); sl.PARENT_CACHE = parent
 walk = load_walk(); T = walk["period"]; v = walk["speed"]
-mesh = load_mesh()
+mesh = load_mesh(os.environ.get("MESH"))
 FPS = 30; CYC = 2
 frames = []   # (Rw, Pw) in root space
 if "--poses" in sys.argv:
