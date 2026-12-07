@@ -1,0 +1,252 @@
+// Builds everything Unity needs from the data files, and converts the walk clip <-> walk.json.
+//   Assets/Sniper/Data/SniperMesh.bytes       (skeleton + skinned body, from tools/build_mesh.py)
+//   Assets/Sniper/Data/walk.json              (walk keys, from tools/walk.py or your Save in Edit Walk)
+// Generated (not in git): Assets/Sniper/Generated/{SniperMesh.asset, SniperSkin.mat, World.mat,
+//   SniperWalk.anim, SniperWalk.controller, Sniper.prefab, EditWalk.unity}
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+
+namespace Sniper.EditorTools
+{
+    [Serializable] public class WalkCurve { public string bone; public string prop; public float[] k; }
+    [Serializable] public class Spring { public float[] stiff; public float damp; }
+    [Serializable] public class Spring1 { public float stiff; public float damp; }
+    [Serializable] public class HeadCfg { public float steady; public float smooth; }
+    [Serializable] public class PhysCfg { public Spring tail; public Spring1 ears; public Spring1 belly; public HeadCfg head; }
+    [Serializable] public class Phases { public float LH, LF, RH, RF; }
+    [Serializable]
+    public class WalkData
+    {
+        public string note; public float period, speed, stride, duty;
+        public Phases phases; public PhysCfg physics; public WalkCurve[] curves;
+    }
+
+    [InitializeOnLoad]
+    public static class SniperAssets
+    {
+        public const string Gen = "Assets/Sniper/Generated";
+        public const string MeshBytes = "Assets/Sniper/Data/SniperMesh.bytes";
+        public const string WalkJson = "Assets/Sniper/Data/walk.json";
+        public const string PrefabPath = Gen + "/Sniper.prefab";
+        public const string ClipPath = Gen + "/SniperWalk.anim";
+        public const string CtrlPath = Gen + "/SniperWalk.controller";
+        public const string MeshPath = Gen + "/SniperMesh.asset";
+        public const string SkinMatPath = Gen + "/SniperSkin.mat";
+        public const string WorldMatPath = Gen + "/World.mat";
+        const string HashFile = "Library/SniperWalkJson.hash";
+
+        static SniperAssets()
+        {
+            if (Application.isBatchMode) return;
+            EditorApplication.delayCall += () =>
+            {
+                try
+                {
+                    if (!File.Exists(PrefabPath) || !File.Exists(ClipPath)) RebuildAll();
+                    else if (StoredHash() != JsonHash()) { ImportWalk(); Debug.Log("Sniper: walk.json changed (new keys from Claude) - clip reloaded."); }
+                }
+                catch (Exception e) { Debug.LogException(e); }
+            };
+        }
+
+        static string JsonHash() => File.Exists(WalkJson) ? Hash128.Compute(File.ReadAllText(WalkJson)).ToString() : "";
+        static string StoredHash() => File.Exists(HashFile) ? File.ReadAllText(HashFile) : "";
+        static void StoreHash() { File.WriteAllText(HashFile, JsonHash()); }
+
+        public static SniperRig.Data LoadRig() => SniperRig.Load(File.ReadAllBytes(MeshBytes));
+        public static WalkData LoadWalk() => JsonUtility.FromJson<WalkData>(File.ReadAllText(WalkJson));
+
+        static Material EnsureMat(string path, string shader, Color tint)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m != null) return m;
+            var sh = Shader.Find(shader);
+            if (sh == null) throw new Exception("Shader not found: " + shader);
+            m = new Material(sh) { name = Path.GetFileNameWithoutExtension(path) };
+            if (m.HasProperty("_Tint")) m.SetColor("_Tint", tint);
+            AssetDatabase.CreateAsset(m, path);
+            return m;
+        }
+
+        [MenuItem("Sniper/Rebuild Sniper (mesh, rig, walk clip)", priority = 20)]
+        public static void RebuildAll()
+        {
+            Directory.CreateDirectory(Gen);
+            AssetDatabase.Refresh();
+            var rig = LoadRig();
+            var walk = LoadWalk();
+
+            // mesh asset (replaced in place so references survive)
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath);
+            if (mesh == null) { mesh = rig.mesh; AssetDatabase.CreateAsset(mesh, MeshPath); }
+            else { EditorUtility.CopySerialized(rig.mesh, mesh); mesh.name = "SniperBody"; }
+
+            var skin = EnsureMat(SkinMatPath, "Sniper/VertexColorLit", Color.white);
+            if (skin.HasProperty("_Rim")) skin.SetFloat("_Rim", 0.18f);
+            EnsureMat(WorldMatPath, "Sniper/VertexColorLit", Color.white);
+
+            // clip + controller first, so the prefab can reference them
+            var clip = WriteClip(rig, walk);
+            var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(CtrlPath);
+            if (ctrl == null) ctrl = AnimatorController.CreateAnimatorControllerAtPathWithClip(CtrlPath, clip);
+
+            var go = SniperRig.Build(rig, skin, mesh);
+            var anim = go.AddComponent<Animator>();
+            anim.runtimeAnimatorController = ctrl;
+            anim.applyRootMotion = false;
+            anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            var phys = go.AddComponent<WalkPhysics>();
+            ApplyPhysics(phys, rig, walk);
+            PrefabUtility.SaveAsPrefabAsset(go, PrefabPath);
+            UnityEngine.Object.DestroyImmediate(go);
+            AssetDatabase.SaveAssets();
+            StoreHash();
+            Debug.Log($"Sniper rebuilt: {rig.names.Length} bones, {mesh.vertexCount} verts, walk {walk.period:0.00}s @ {walk.speed:0.000} m/s");
+        }
+
+        public static void ApplyPhysics(WalkPhysics phys, SniperRig.Data rig, WalkData walk)
+        {
+            var names = new List<string>();
+            for (int i = 1; i <= 14; i++) names.Add("Tail" + i.ToString("00"));
+            names.Add("Ear2L"); names.Add("Ear2R"); names.Add("Belly");
+            phys.simBones = names.ToArray();
+            phys.simTips = names.Select(n => { int i = rig.IndexOf(n); return rig.tips[i] - rig.pos[i]; }).ToArray();
+            phys.walkSpeed = walk.speed;
+            var p = walk.physics;
+            if (p != null)
+            {
+                if (p.tail != null) { phys.tailStiffness = p.tail.stiff; phys.tailDamping = p.tail.damp; }
+                if (p.ears != null) { phys.earStiffness = p.ears.stiff; phys.earDamping = p.ears.damp; }
+                if (p.belly != null) { phys.bellyStiffness = p.belly.stiff; phys.bellyDamping = p.belly.damp; }
+                if (p.head != null) { phys.headSteady = p.head.steady; phys.headSmooth = p.head.smooth; }
+            }
+        }
+
+        static AnimationClip WriteClip(SniperRig.Data rig, WalkData walk)
+        {
+            var fresh = new AnimationClip { name = "SniperWalk", frameRate = 60 };
+            foreach (var c in walk.curves)
+            {
+                int bi = rig.IndexOf(c.bone);
+                if (bi < 0) { Debug.LogWarning("walk.json: unknown bone " + c.bone); continue; }
+                int n = c.k.Length / 4;
+                var keys = new Keyframe[n];
+                for (int i = 0; i < n; i++)
+                    keys[i] = new Keyframe(c.k[i * 4], c.k[i * 4 + 1], c.k[i * 4 + 2], c.k[i * 4 + 3]) { weightedMode = WeightedMode.None };
+                var curve = new AnimationCurve(keys);
+                for (int i = 0; i < n; i++)
+                {
+                    AnimationUtility.SetKeyLeftTangentMode(curve, i, AnimationUtility.TangentMode.Free);
+                    AnimationUtility.SetKeyRightTangentMode(curve, i, AnimationUtility.TangentMode.Free);
+                    AnimationUtility.SetKeyBroken(curve, i, false);
+                }
+                AnimationUtility.SetEditorCurve(fresh, EditorCurveBinding.FloatCurve(rig.PathOf(bi), typeof(Transform), c.prop), curve);
+            }
+            var settings = AnimationUtility.GetAnimationClipSettings(fresh);
+            settings.loopTime = true;
+            AnimationUtility.SetAnimationClipSettings(fresh, settings);
+
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            if (clip == null) { AssetDatabase.CreateAsset(fresh, ClipPath); clip = fresh; }
+            else { EditorUtility.CopySerialized(fresh, clip); clip.name = "SniperWalk"; EditorUtility.SetDirty(clip); }
+            return clip;
+        }
+
+        [MenuItem("Sniper/Reload Walk From walk.json", priority = 21)]
+        public static void ImportWalk()
+        {
+            if (!File.Exists(PrefabPath)) { RebuildAll(); return; }
+            var rig = LoadRig(); var walk = LoadWalk();
+            WriteClip(rig, walk);
+            var root = PrefabUtility.LoadPrefabContents(PrefabPath);
+            var phys = root.GetComponent<WalkPhysics>();
+            if (phys != null) ApplyPhysics(phys, rig, walk);
+            PrefabUtility.SaveAsPrefabAsset(root, PrefabPath);
+            PrefabUtility.UnloadPrefabContents(root);
+            AssetDatabase.SaveAssets();
+            StoreHash();
+        }
+
+        /// Writes the clip (with your Animation-window edits) and the physics settings back into walk.json.
+        public static void ExportWalk()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            if (clip == null) throw new Exception("No walk clip at " + ClipPath);
+            var walk = LoadWalk();
+            var list = new List<WalkCurve>();
+            foreach (var b in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (b.type != typeof(Transform)) continue;
+                var curve = AnimationUtility.GetEditorCurve(clip, b);
+                var bone = b.path.Substring(b.path.LastIndexOf('/') + 1);
+                var k = new float[curve.length * 4];
+                for (int i = 0; i < curve.length; i++)
+                {
+                    var key = curve[i];
+                    k[i * 4] = key.time; k[i * 4 + 1] = key.value; k[i * 4 + 2] = key.inTangent; k[i * 4 + 3] = key.outTangent;
+                }
+                list.Add(new WalkCurve { bone = bone, prop = b.propertyName, k = k });
+            }
+            walk.curves = list.ToArray();
+            walk.period = clip.length;
+            // physics values tweaked on the prefab / scene instance
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+            var phys = UnityEngine.Object.FindFirstObjectByType<WalkPhysics>() ?? (prefab != null ? prefab.GetComponent<WalkPhysics>() : null);
+            if (phys != null)
+            {
+                walk.physics = new PhysCfg
+                {
+                    tail = new Spring { stiff = phys.tailStiffness, damp = phys.tailDamping },
+                    ears = new Spring1 { stiff = phys.earStiffness, damp = phys.earDamping },
+                    belly = new Spring1 { stiff = phys.bellyStiffness, damp = phys.bellyDamping },
+                    head = new HeadCfg { steady = phys.headSteady, smooth = phys.headSmooth }
+                };
+            }
+            walk.note = "Saved from Unity Edit Walk scene " + DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            File.WriteAllText(WalkJson, JsonUtility.ToJson(walk, false));
+            StoreHash();
+            AssetDatabase.ImportAsset(WalkJson);
+        }
+
+        /// CI: sample the clip + physics exactly as Play mode would, dump bone poses for the preview renderer.
+        public static void DumpPoses(string path, float fps = 30f, int cycles = 2)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            try
+            {
+                var phys = go.GetComponent<WalkPhysics>(); phys.Setup();
+                var bones = go.GetComponentInChildren<SkinnedMeshRenderer>().bones;
+                float T = clip.length; int warm = Mathf.RoundToInt(T * fps), nf = Mathf.RoundToInt(cycles * T * fps);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var bw = new BinaryWriter(File.Create(path)))
+                {
+                    bw.Write(nf); bw.Write(bones.Length);
+                    var root = go.transform; var rInv = Quaternion.Inverse(root.rotation);
+                    for (int f = -warm; f < nf; f++)
+                    {
+                        float t = Mathf.Repeat(f / fps, T);
+                        clip.SampleAnimation(go, t);
+                        phys.Step(1f / fps);
+                        if (f < 0) continue;
+                        foreach (var b in bones)
+                        {
+                            var m = Matrix4x4.Rotate(rInv * b.rotation);
+                            for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) bw.Write(m[r, c]);
+                            var p = root.InverseTransformPoint(b.position);
+                            bw.Write(p.x); bw.Write(p.y); bw.Write(p.z);
+                        }
+                    }
+                }
+                Debug.Log("Sniper: pose dump " + path);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); }
+        }
+    }
+}

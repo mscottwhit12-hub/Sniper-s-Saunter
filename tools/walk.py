@@ -1,0 +1,247 @@
+"""Designs Sniper's straight-line walk and writes Assets/Sniper/Data/walk.json (the clip's keys).
+Unity turns walk.json into the AnimationClip; the Edit Walk scene's Save button writes it back.
+
+Method: per key, body motion is set by hand-tuned phase curves (pelvis bob/roll/yaw, spine S-wave,
+scapula slide, head carriage, tail wave), then each leg is solved: paw path on the ground at exactly the
+walking speed during stance, wrist/hock arc in swing, 2-bone IK for the upper leg (elbow back, knee forward).
+Every joint angle is then written as Unity Euler keys with looping Catmull-Rom tangents.
+Run:  python3 tools/walk.py
+"""
+import json, math, os
+import numpy as np
+from sniperlib import *
+
+sk, names, idx, parent, pos, tip = load_skeleton()
+NB = len(names)
+
+# ------------------------------------------------------------------ gait parameters
+T = 1.15          # cycle period (s)
+STRIDE = 0.33     # metres per cycle
+SPEED = STRIDE / T
+DUTY = 0.63       # fraction of cycle each paw is on the ground
+K = 24            # keys per cycle
+PHASE = dict(LH=0.00, LF=0.25, RH=0.50, RF=0.75)   # lateral-sequence walk; phase 0 = touchdown
+EXC = STRIDE * DUTY                                  # paw travel during stance
+FRONT_Z, HIND_Z = 0.128, -0.170                      # neutral paw positions (under shoulder / hip)
+FRONT_X, HIND_X = 0.031, 0.034                       # narrow track: paws placed near the midline
+PAW_Y_F, PAW_Y_H = 0.012, 0.012
+LIFT_F, LIFT_H = 0.028, 0.016                        # wrist / hock lift in swing (m)
+FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
+
+def mj(s): return s * s * s * (10 - 15 * s + 6 * s * s)            # min-jerk 0..1
+def bump(s, peak=0.4):                                               # 0 at ends, 1 at `peak`
+    s = min(max(s, 0), 1); a = math.log(.5) / math.log(peak); x = s ** a
+    return math.sin(math.pi * x)
+def ph(u, off): return (u - off) % 1.0
+
+def paw_track(u, off, zN):
+    """Ground-contact point of a paw in root space (z) and whether it is planted. u = cycle phase."""
+    p = ph(u, off)
+    if p < DUTY: return zN + EXC / 2 - EXC * p / DUTY, True, p / DUTY
+    s = (p - DUTY) / (1 - DUTY)
+    return zN - EXC / 2 + EXC * mj(s), False, s
+
+def side_sign(leg): return -1.0 if leg[1] == "L" else 1.0
+def deg(x): return math.radians(x)
+
+# ------------------------------------------------------------------ body curves (phase u in [0,1))
+def wave(u, *terms):
+    return sum(a * math.sin(2 * math.pi * (n * u + p)) for a, n, p in terms)
+
+def body(u):
+    zLH = paw_track(u, PHASE["LH"], HIND_Z)[0]; zRH = paw_track(u, PHASE["RH"], HIND_Z)[0]
+    zLF = paw_track(u, PHASE["LF"], FRONT_Z)[0]; zRF = paw_track(u, PHASE["RF"], FRONT_Z)[0]
+    hind_yaw = (zLH - zRH) / EXC      # +1 when left hind is forward
+    front_yaw = (zLF - zRF) / EXC
+    # pelvis: highest at each hind mid-stance (inverted pendulum), drops on the swing side, yaws with the hind legs
+    mid_h = DUTY / 2
+    bob_p = 0.0040 * math.cos(2 * math.pi * 2 * (u - mid_h))
+    bob_c = 0.0035 * math.cos(2 * math.pi * 2 * (u - PHASE["LF"] - mid_h))
+    roll_p = 2.6 * math.sin(2 * math.pi * (u - 0.32 + 0.25))          # left hip drops during left swing
+    sway_p = 0.0035 * math.sin(2 * math.pi * (u - 0.32))
+    return dict(
+        pel_pos=np.array([sway_p, pos[idx["Pelvis"]][1] + bob_p - 0.004, pos[idx["Pelvis"]][2] + 0.002 * math.cos(2 * math.pi * 2 * u)]),
+        pel_rot=np.array([-1.2 + 0.8 * math.sin(2 * math.pi * 2 * (u - 0.1)), 4.0 * hind_yaw, roll_p]),
+        chest_yaw=-3.2 * front_yaw * 0.5 + 0.0, chest_yaw_abs=3.0 * front_yaw,
+        chest_roll=1.8 * math.sin(2 * math.pi * (u - 0.57 + 0.25)),
+        chest_bob=bob_c - bob_p, hind_yaw=hind_yaw, front_yaw=front_yaw)
+
+SPINE = ["Lumbar6", "Lumbar5", "Lumbar4", "Lumbar3", "Lumbar2", "Lumbar1", "Thoracic5", "Thoracic4", "Thoracic3", "Thoracic2", "Thoracic1"]
+NECK = ["Neck4", "Neck3", "Neck2", "Neck1", "Head"]
+TAIL = ["Tail%02d" % i for i in range(1, 15)]
+TAIL_PITCH = [34, 24, 17, 11, 8, 5, 3, 2, 0, 0, 2, 8, 13, 16]       # carried up, hooked at the tip
+TAIL_SWAY = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.0, 3.0, 3.0]
+
+def unit_x(a): return Rx(deg(a))
+
+def pose(u):
+    """Returns local rotations (NB,3,3) and local-position overrides {bone: offset} for phase u."""
+    L = np.tile(np.eye(3), (NB, 1, 1)); off = {}
+    b = body(u)
+    # ---- pelvis (top bone: local == root space)
+    off[idx["Pelvis"]] = b["pel_pos"]
+    L[idx["Pelvis"]] = euler_to_R(b["pel_rot"])
+    # ---- spine: pelvis->chest yaw/roll handed over smoothly (lateral S-wave), pitch keeps the chest level
+    Pyaw, Proll, Ppitch = b["pel_rot"][1], b["pel_rot"][2], b["pel_rot"][0]
+    Cyaw = b["chest_yaw_abs"]; Croll = b["chest_roll"]
+    dy = (Cyaw - Pyaw); dr = (Croll - Proll); dp = -Ppitch + math.degrees(math.atan2(b["chest_bob"], 0.29))
+    wts = np.array([0.6, 0.9, 1.1, 1.2, 1.2, 1.1, 1.0, 0.9, 0.8, 0.7, 0.5]); wts /= wts.sum()
+    # S-bend: lumbar bends one way while the thorax bends back (lateral wave travelling forward)
+    sbend = 2.0 * math.sin(2 * math.pi * (u - 0.1))
+    sshape = np.array([1, 1, .8, .4, 0, -.4, -.8, -1, -1, -.8, -.5])
+    for i, n in enumerate(SPINE):
+        L[idx[n]] = euler_to_R([-dp * wts[i] * -1, dy * wts[i] + sbend * sshape[i] * 0.25, dr * wts[i]])
+    # ---- neck & head: neck a little lower when walking, head held steady (counter-rotation)
+    L[idx["Neck4"]] = euler_to_R([7, 0, 0]); L[idx["Neck3"]] = euler_to_R([3, 0, 0])
+    L[idx["Neck2"]] = euler_to_R([-2, 0, 0]); L[idx["Neck1"]] = euler_to_R([-3, 0, 0])
+    Rw, Pw = fk(parent, pos, L, off)
+    # desired head world: level-ish, slight downward look, small yaw toward the chest heading
+    headW = euler_to_R([4, 0.35 * Cyaw, 0])
+    Rpar = Rw[idx["Neck1"]]
+    rel = Rpar.T @ headW
+    e = R_to_euler(rel)
+    # spread the correction: 60% in the head, 40% across the neck
+    for n, f in (("Neck4", .1), ("Neck3", .1), ("Neck2", .1), ("Neck1", .1)):
+        L[idx[n]] = L[idx[n]] @ euler_to_R(e * f)
+    Rw, Pw = fk(parent, pos, L, off)
+    L[idx["Head"]] = Rw[idx["Neck1"]].T @ headW
+    # ---- ears pricked slightly forward, tail up with a slow travelling sway
+    for s in "LR":
+        L[idx["Ear1" + s]] = euler_to_R([6, side_sign("x" + s) * -4, 0])
+    rest_t = tip[idx["Tail01"]] - pos[idx["Tail01"]]; rest_t /= np.linalg.norm(rest_t)
+    side_ax = np.cross(rest_t, [1, 0, 0]); side_ax /= np.linalg.norm(side_ax)
+    for i, n in enumerate(TAIL):
+        sw = TAIL_SWAY[i] * math.sin(2 * math.pi * (u - 0.05 * i) )
+        L[idx[n]] = Rx(deg(TAIL_PITCH[i])) @ axis_angle(side_ax, deg(sw))
+    # ---- scapulae: rotate with the humerus and glide up when the leg is under load
+    Rw, Pw = fk(parent, pos, L, off)
+    for leg in ("LF", "RF"):
+        s = leg[0]; z, planted, q = paw_track(u, PHASE[leg], FRONT_Z)
+        prot = (z - FRONT_Z) / (EXC / 2)               # -1..1, + = paw forward
+        load = math.sin(math.pi * q) if planted else 0.0
+        sc = idx["Scapula" + s]
+        L[sc] = unit_x(-13.0 * prot)
+        off[sc] = (pos[sc] - pos[idx["Thoracic2"]]) + np.array([0, 0.005 * load - 0.019, 0.007 * prot])
+    Rw, Pw = fk(parent, pos, L, off)
+    # ---- legs
+    for leg in ("LF", "RF", "LH", "RH"):
+        solve_leg(leg, u, L, off)
+    return L, off
+
+def two_bone(S, W, a, b, pole):
+    d = W - S; dist = np.linalg.norm(d)
+    dist_c = min(max(dist, abs(a - b) + 1e-4), a + b - 1e-4)
+    u = d / dist
+    pp = pole - np.dot(pole, u) * u; pp /= np.linalg.norm(pp)
+    ca = (a * a + dist_c * dist_c - b * b) / (2 * a * dist_c)
+    E = S + a * (ca * u + math.sqrt(max(0, 1 - ca * ca)) * pp)
+    return E, dist - (a + b)
+
+REACH = {}
+def solve_leg(leg, u, L, off):
+    s = leg[0]; front = leg[1] == "F"; sg = side_sign(leg)
+    Rw, Pw = fk(parent, pos, L, off)
+    if front:
+        up, lo, h1, h2, toe = "Humerus" + s, "Forearm" + s, "Carpal" + s, "Metacarpal" + s, "ToesF" + s
+        twist = "ForearmTwist" + s
+        zN, px, py, lift, flex = FRONT_Z, FRONT_X, PAW_Y_F, LIFT_F, FLEX_F
+        pole = np.array([sg * 0.15, 0.0, -1.0])
+        top, mid, end = pos[idx[up]], pos[idx[lo]], pos[idx[h1]]     # shoulder, elbow, wrist (rest)
+        hand_rest = pos[idx[toe]] - pos[idx[h1]]                      # wrist -> paw pad
+    else:
+        up, lo, h1, h2, toe = "Femur" + s, "Tibia" + s, "Hock" + s, "Metatarsal" + s, "ToesH" + s
+        twist = None
+        zN, px, py, lift, flex = HIND_Z, HIND_X, PAW_Y_H, LIFT_H, FLEX_H
+        pole = np.array([sg * 0.25, 0.0, 1.0])
+        top, mid, end = pos[idx[up]], pos[idx[lo]], pos[idx[h1]]     # hip, stifle, hock
+        hand_rest = pos[idx[toe]] - pos[idx[h1]]
+    a = np.linalg.norm(mid - top); bl = np.linalg.norm(end - mid)
+    S = Pw[idx[up]]
+    p = ph(u, PHASE[leg])
+
+    def stance_hand(q):
+        # front: carpus stays near rest, extends a little as the leg trails; hind: hock lifts as the leg drives back
+        ang = (-6 + 68 * q ** 2.4) if front else (-8 + 30 * q ** 1.4)
+        return Rx(deg(ang))
+    def stance_W(q):
+        z = zN + EXC / 2 - EXC * q
+        P = np.array([sg * px, py, z])
+        return P - stance_hand(q) @ hand_rest, P
+
+    if p < DUTY:
+        q = p / DUTY
+        W, P = stance_W(q); Rh = stance_hand(q)
+        E, over = two_bone(S, W, a, bl, pole)
+        REACH[leg] = max(REACH.get(leg, -1), over)
+        Rup = from_to(mid - top, E - S); Rlo = from_to(end - mid, W - E)
+        toe_rel_world = np.eye(3)
+    else:
+        sw = (p - DUTY) / (1 - DUTY)
+        W0, _ = stance_W(1.0); W1, _ = stance_W(0.0)
+        # the wrist/hock leads: it arcs forward and up, the paw dangles behind it then reaches
+        W = W0 + (W1 - W0) * mj(sw) + np.array([0, lift * bump(sw, 0.42), 0])
+        if front: W = W + np.array([0, 0, 0.012 * bump(sw, 0.7)])   # reach just before touchdown
+        W = W + np.array([sg * 0.007 * bump(sw, 0.5), 0, 0])          # swing paw clears the standing one
+        E, over = two_bone(S, W, a, bl, pole)
+        Rup = from_to(mid - top, E - S); Rlo = from_to(end - mid, W - E)
+        # relative hand angle at lift-off / touchdown, then fold in between
+        def rel_angle(WW, Rh_):
+            EE, _ = two_bone(S, WW, a, bl, pole)  # approximate (S fixed within the frame)
+            Rlo_ = from_to(end - mid, WW - EE)
+            return R_to_euler(Rlo_.T @ Rh_)[0]
+        r0 = rel_angle(W0, stance_hand(1.0)); r1 = rel_angle(W1, stance_hand(0.0))
+        fold = flex * bump(sw, 0.38 if front else 0.33)
+        rel = r0 + (r1 - r0) * mj(sw) + fold
+        Rh = Rlo @ Rx(deg(rel))
+        curl = (25 * bump(sw, 0.35) - 12 * bump(sw, 0.88)) if front else (18 * bump(sw, 0.35) - 8 * bump(sw, 0.9))
+        toe_rel_world = None
+    # write locals: parent world of `up` is Rw[parent]
+    Rpar = Rw[parent[idx[up]]]
+    L[idx[up]] = Rpar.T @ Rup
+    if front:
+        L[idx[lo]] = Rup.T @ Rlo
+        L[idx[twist]] = np.eye(3)
+    else:
+        L[idx[lo]] = Rup.T @ Rlo
+    L[idx[h1]] = Rlo.T @ Rh
+    L[idx[h2]] = np.eye(3)
+    if toe_rel_world is not None:
+        L[idx[toe]] = Rh.T @ toe_rel_world               # toes flat on the ground
+    else:
+        # toes: curl relative to the hand; lerp from the flat angle at lift-off to flat at touchdown
+        L[idx[toe]] = Rx(deg(curl))
+
+# ------------------------------------------------------------------ sample keys
+times = np.arange(K) * T / K
+locals_, offs = [], []
+for t in times:
+    Lk, ok = pose(t / T); locals_.append(Lk); offs.append(ok)
+for leg, v in REACH.items():
+    if v > -0.002: print("WARNING reach", leg, round(v, 4))
+
+curves = []
+def add_curve(bone, prop, vals):
+    vals = np.asarray(vals, float)
+    if np.ptp(vals) < 1e-4 and abs(vals[0]) < 1e-4: return
+    keys = cyclic_keys(times, vals, T)
+    curves.append(dict(bone=bone, prop=prop, k=[round(float(x), 6) for x in keys.flatten()]))
+for i, n in enumerate(names):
+    E = np.array([R_to_euler(Lk[i]) for Lk in locals_])
+    E = np.degrees(np.unwrap(np.radians(E), axis=0))
+    if np.abs(E).max() < 1e-3 and n not in ("Ear2L", "Ear2R", "Belly", "Jaw"): continue   # sim bones need keys so the Animator resets them each frame
+    for c, ax in enumerate("xyz"):      # Unity wants all three Euler channels on an animated bone
+        keys = cyclic_keys(times, E[:, c], T)
+        curves.append(dict(bone=n, prop="localEulerAnglesRaw." + ax, k=[round(float(x), 6) for x in keys.flatten()]))
+for i in sorted({k for o in offs for k in o}):
+    vals = np.array([o[i] for o in offs])
+    for c, ax in enumerate("xyz"):
+        keys = cyclic_keys(times, vals[:, c], T)
+        curves.append(dict(bone=names[i], prop="m_LocalPosition." + ax, k=[round(float(x), 6) for x in keys.flatten()]))
+
+phys = dict(tail=dict(stiff=[1500, 1350, 1200, 1080, 970, 870, 780, 700, 630, 570, 520, 480, 450, 420], damp=0.8),
+            ears=dict(stiff=900, damp=0.45), belly=dict(stiff=400, damp=0.4),
+            head=dict(steady=0.35, smooth=0.10))
+out = dict(note="Sniper walk keys. Generated by tools/walk.py; the Edit Walk scene's Save button overwrites it with your edits.",
+           period=T, speed=SPEED, stride=STRIDE, duty=DUTY, phases=PHASE, physics=phys, curves=curves)
+with open(os.path.join(DATA, "walk.json"), "w") as f: json.dump(out, f, separators=(",", ":"))
+print("curves", len(curves), "speed %.3f m/s" % SPEED)

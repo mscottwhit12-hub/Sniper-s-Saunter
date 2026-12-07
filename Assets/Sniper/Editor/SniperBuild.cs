@@ -54,6 +54,7 @@ namespace Sniper.EditorTools
             try
             {
                 EnsureUrp();
+                SniperAssets.RebuildAll();
                 SniperSetup.CreateSceneHeadless();
                 SniperSetup.ConfigureWeb();
                 PlayerSettings.productName = "Sniper's Saunter";
@@ -69,7 +70,9 @@ namespace Sniper.EditorTools
                 };
                 var report = BuildPipeline.BuildPlayer(opts);
                 Debug.Log($"Sniper build: {report.summary.result}, {report.summary.totalErrors} errors, {report.summary.totalSize / (1024 * 1024)} MB at {path}");
-                if (report.summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
+                if (report.summary.result != BuildResult.Succeeded) { EditorApplication.Exit(1); return; }
+                try { SniperAssets.DumpPoses("build/preview/poses.bin"); }
+                catch (Exception e) { Debug.LogError("Sniper preview dump failed (build is fine): " + e); }
             }
             catch (Exception e)
             {

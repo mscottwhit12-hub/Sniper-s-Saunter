@@ -9,3 +9,8 @@
 *.sln
 .vs/
 .idea/
+/Assets/Sniper/Generated/
+/Assets/Sniper/Generated.meta
+/Assets/Sniper/SniperDemo.unity*
+node_modules/
+__pycache__/

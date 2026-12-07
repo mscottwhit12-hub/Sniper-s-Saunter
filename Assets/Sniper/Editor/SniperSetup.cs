@@ -1,4 +1,4 @@
-// Menu: Sniper > Create Demo Scene   (makes Assets/Sniper/SniperDemo.unity, adds it to Build Profiles)
+// Menu: Sniper > Create Web Demo Scene   (makes Assets/Sniper/SniperDemo.unity, adds it to Build Profiles)
 //       Sniper > Configure Web Build (WebGPU + WebGL 2 fallback)
 using System;
 using System.Linq;
@@ -13,7 +13,7 @@ namespace Sniper.EditorTools
     {
         public const string ScenePath = "Assets/Sniper/SniperDemo.unity";
 
-        [MenuItem("Sniper/Create Demo Scene")]
+        [MenuItem("Sniper/Create Web Demo Scene", priority = 40)]
         public static void CreateScene()
         {
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
@@ -27,11 +27,11 @@ namespace Sniper.EditorTools
             camGo.AddComponent<Camera>();
             camGo.AddComponent<AudioListener>();
             camGo.transform.position = new Vector3(0, 0.5f, -1.5f);
-            var demo = new GameObject("SniperDemo").AddComponent<SniperDemo>();
-            demo.litShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Sniper/Shaders/SniperVertexColorLit.shader");
-            demo.overlayShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Sniper/Shaders/SniperOverlay.shader");
-            if (!demo.litShader || !demo.overlayShader)
-                Debug.LogError("Sniper: shaders not found under Assets/Sniper/Shaders. Did the folder import fully?");
+            if (!System.IO.File.Exists(SniperAssets.PrefabPath)) SniperAssets.RebuildAll();
+            var demo = new GameObject("WalkDemo").AddComponent<WalkDemo>();
+            demo.sniperPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SniperAssets.PrefabPath);
+            demo.worldMat = AssetDatabase.LoadAssetAtPath<Material>(SniperAssets.WorldMatPath);
+            if (!demo.sniperPrefab || !demo.worldMat) Debug.LogError("Sniper: generated prefab/material missing. Run Sniper > Rebuild Sniper.");
             EditorSceneManager.SaveScene(scene, ScenePath);
 
             var list = EditorBuildSettings.scenes.Where(s => s.path != ScenePath).ToList();
@@ -43,7 +43,7 @@ namespace Sniper.EditorTools
             Debug.Log("Sniper: demo scene created at " + ScenePath + ". Press Play.");
         }
 
-        [MenuItem("Sniper/Configure Web Build (WebGPU + WebGL 2 fallback)")]
+        [MenuItem("Sniper/Configure Web Build (WebGPU + WebGL 2 fallback)", priority = 41)]
         public static void ConfigureWeb()
         {
             var apis = new System.Collections.Generic.List<GraphicsDeviceType>();

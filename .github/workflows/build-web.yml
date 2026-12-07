@@ -59,6 +59,29 @@ jobs:
           files: game.zip
           make_latest: "true"
 
+      - name: Render walk preview from Unity's own poses
+        id: preview
+        continue-on-error: true
+        run: |
+          pip install -q numpy pillow
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          npm i --no-save --silent playwright
+          npx playwright install --with-deps chromium > /dev/null
+          python3 tools/preview.py preview_out --poses build/preview/poses.bin > report.txt 2>&1 || (cat report.txt; exit 1)
+          grep -v "^page:" report.txt
+
+      - name: Push preview to the 'preview' branch
+        if: steps.preview.outcome == 'success'
+        continue-on-error: true
+        run: |
+          mkdir pv
+          cp preview_out/walk_preview.mp4 preview_out/walk_sheet.png build/preview/poses.bin pv/
+          cp preview_out/out_0000.png pv/frame0.png
+          grep -v "^page:" report.txt > pv/report.txt
+          cd pv && git init -q -b preview && git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Walk preview for ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" preview
+
   report-failure:
     needs: build
     if: failure()
