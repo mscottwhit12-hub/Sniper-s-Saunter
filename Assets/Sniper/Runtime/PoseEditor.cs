@@ -39,15 +39,13 @@ namespace Sniper
     public class PoseEditor : MonoBehaviour
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
-        [DllImport("__Internal")] static extern void SniperDownload(string name, string text);
-        [DllImport("__Internal")] static extern void SniperCopy(string text);
+        [DllImport("__Internal")] static extern void SniperShowExport(string name, string text);
 #else
-        static void SniperDownload(string name, string text)
+        static void SniperShowExport(string name, string text)
         {
             var path = System.IO.Path.Combine(Application.persistentDataPath, name);
-            System.IO.File.WriteAllText(path, text); Debug.Log("Saved " + path);
+            System.IO.File.WriteAllText(path, text); GUIUtility.systemCopyBuffer = text; Debug.Log("Saved " + path + " and copied to clipboard");
         }
-        static void SniperCopy(string text) { GUIUtility.systemCopyBuffer = text; }
 #endif
         public bool editing;
         public Camera cam;
@@ -357,10 +355,8 @@ namespace Sniper
 
             GUILayout.Space(8);
             GUILayout.Label("<b>Send to Claude</b>  (" + KeyCount() + " keys on " + keys.Count + " bones)", Rich());
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Download corrections", GUILayout.Height(30))) { Save(); SniperDownload("sniper_corrections.json", JsonUtility.ToJson(ToFile(), true)); status = "Downloaded sniper_corrections.json"; }
-            if (GUILayout.Button("Copy", GUILayout.Height(30), GUILayout.Width(60))) { SniperCopy(JsonUtility.ToJson(ToFile(), true)); status = "Copied to clipboard"; }
-            GUILayout.EndHorizontal();
+            if (GUILayout.Button("Export corrections (copy / download)", GUILayout.Height(30)))
+            { Save(); SniperShowExport("sniper_corrections.json", JsonUtility.ToJson(ToFile(), true)); status = "Export window opened: click Copy, then paste into the chat"; }
             if (GUILayout.Button("Reset all corrections")) { keys.Clear(); if (authored != null) { tuning = Strip(authored); ApplyPhysics(); } Save(); status = "Cleared"; }
             if (status.Length > 0) GUILayout.Label(status, Small());
             GUILayout.EndScrollView();
