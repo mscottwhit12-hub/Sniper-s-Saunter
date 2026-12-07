@@ -20,6 +20,7 @@ namespace Sniper
         public float tailFlop = 1f, tailDamping = 0.8f, earStiffness = 900f, earDamping = 0.45f, bellyStiffness = 400f, bellyDamping = 0.4f;
         public float headSteady = 0.12f, headSmooth = 0.08f;
         public bool changed;   // false = leave walk.json physics alone when baking
+        public string baseline; // the build's own physics these multipliers were tuned on; a new build ignores old tuning
         public float[] spineStiffness, spineGain, tailStiffness;   // resulting absolute values (for the bake)
     }
     [Serializable] public class OverlaySettings { public bool on; public float opacity = 0.45f, cycle = 1.30f, offset, x, y, scale = 1f; }
@@ -199,7 +200,7 @@ namespace Sniper
             var f = new CorrectionFile { period = period, saved = DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture), overlay = overlay };
             if (phys != null)
             {
-                tuning.changed = PhysicsChanged();
+                tuning.changed = PhysicsChanged(); tuning.baseline = BaselineKey();
                 tuning.spineStiffness = (float[])phys.spineStiffness.Clone(); tuning.spineGain = (float[])phys.spineGain.Clone(); tuning.tailStiffness = (float[])phys.tailStiffness.Clone();
                 float lag2 = Mathf.Max(0.05f, tuning.spineLag * tuning.spineLag), flop2 = Mathf.Max(0.05f, tuning.tailFlop * tuning.tailFlop);
                 for (int i = 0; i < tuning.spineStiffness.Length; i++) { tuning.spineStiffness[i] /= lag2; tuning.spineGain[i] *= tuning.spineStrength; }
@@ -237,7 +238,7 @@ namespace Sniper
                     keys[b.bone] = ks;
                 }
                 if (f.overlay != null) overlay = f.overlay;
-                if (f.physics != null && f.physics.changed && phys != null) tuning = f.physics;
+                if (f.physics != null && f.physics.changed && phys != null && f.physics.baseline == BaselineKey()) tuning = f.physics;
             }
             catch (Exception e) { Debug.LogWarning("Could not load saved corrections: " + e.Message); }
         }
@@ -404,6 +405,12 @@ namespace Sniper
             tailFlop = phys.tailFlop, tailDamping = phys.tailDamping, earStiffness = phys.earStiffness, earDamping = phys.earDamping,
             bellyStiffness = phys.bellyStiffness, bellyDamping = phys.bellyDamping, headSteady = phys.headSteady, headSmooth = phys.headSmooth,
         };
+        string BaselineKey()
+        {
+            if (phys == null) return "";
+            return string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}|{4}|{5}|{6}", phys.spineStiffness[0], phys.spineGain[0], phys.tailStiffness[0],
+                phys.bellyStiffness, phys.earStiffness, authored != null ? authored.headSmooth : 0f, authored != null ? authored.spineDamping : 0f);
+        }
         void ApplyPhysics()
         {
             if (phys == null) return;
