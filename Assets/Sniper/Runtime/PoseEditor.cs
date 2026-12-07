@@ -53,7 +53,7 @@ namespace Sniper
         public Camera cam;
         public OverlaySettings overlay = new OverlaySettings();
 
-        struct Key { public float t; public Vector3 e, p; }   // rotation offset (deg), position offset (parent-local metres)
+        struct Key { public float t; public Vector3 e, p; }   // rotation offset (deg, bone-local), move (metres, Sniper's body space)
         public PhysicsTuning tuning = new PhysicsTuning();
         PhysicsTuning authored; WalkPhysics phys;
         bool moveMode, showPhysics = true; Vector2 scroll;
@@ -127,10 +127,18 @@ namespace Sniper
             foreach (var kv in keys)
             {
                 if (kv.Value.Count == 0 || !bones.TryGetValue(kv.Key, out var tr)) continue;
-                Eval(kv.Value, t, out var er, out var ep);
+                Eval(kv.Value, t, out var er, out _);
                 tr.localRotation = tr.localRotation * Quaternion.Euler(er);
+            }
+            // moves are in Sniper's body space (X side, Y up, Z forward); applied after all rotations
+            foreach (var kv in keys)
+            {
+                if (kv.Value.Count == 0 || !bones.TryGetValue(kv.Key, out var tr)) continue;
                 bool hasPos = false; foreach (var k in kv.Value) if (k.p != Vector3.zero) { hasPos = true; break; }
-                if (hasPos || posWritten.ContainsKey(kv.Key)) WritePos(kv.Key, tr, ep);
+                if (!hasPos && !posWritten.ContainsKey(kv.Key)) continue;
+                Eval(kv.Value, t, out _, out var ep);
+                var local = tr.parent != null ? tr.parent.InverseTransformVector(transform.TransformVector(ep)) : ep;
+                WritePos(kv.Key, tr, local);
             }
             // bones whose keys were cleared: put them back where they were
             if (posWritten.Count > 0)
@@ -253,6 +261,7 @@ namespace Sniper
                 var sp = cam.WorldToScreenPoint(tr.position);
                 if (sp.z <= 0) continue;
                 var gp = new Vector2(sp.x, Screen.height - sp.y);
+                if (panel.Contains(gp)) continue;   // don't draw or pick dots under the panel
                 float d = Vector2.Distance(gp, e.mousePosition);
                 if (d < best) { best = d; hover = bone; }
                 bool sel = bone == selected;
@@ -287,7 +296,7 @@ namespace Sniper
             var oldMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.TRS(new Vector3(panel.x, panel.y, 0), Quaternion.identity, new Vector3(ui, ui, 1));
             GUILayout.BeginArea(new Rect(0, 0, 320, panel.height / ui), GUI.skin.box);
-            scroll = GUILayout.BeginScrollView(scroll);
+            scroll = GUILayout.BeginScrollView(scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
             GUILayout.Label("<b>Pose editor</b>  (E to close)", Rich());
             GUILayout.Label("Click a dot to pick a bone. Drag with the left mouse to rotate or move it (Shift = the other one), or use the sliders. Every change is keyed at the current time.", Small());
 
@@ -319,7 +328,7 @@ namespace Sniper
                 var nx = Slider("X (nod / bend)", cur.x); var ny = Slider("Y (turn)", cur.y); var nz = Slider("Z (tilt)", cur.z);
                 var nv = new Vector3(nx, ny, nz);
                 if ((nv - cur).sqrMagnitude > 1e-6f) { editPlaying = false; SetKey(selected, nv); }
-                GUILayout.Label("Move offset at this time (mm, parent space: X side, Y up, Z forward)", Small());
+                GUILayout.Label("Move offset at this time (mm: X = Sniper's right, Y = up, Z = forward)", Small());
                 var cm = CurrentMove(selected) * 1000f;
                 var nm = new Vector3(Slider("X (side)", cm.x, -40f, 40f), Slider("Y (up)", cm.y, -40f, 40f), Slider("Z (fwd)", cm.z, -40f, 40f));
                 if ((nm - cm).sqrMagnitude > 1e-4f) { editPlaying = false; SetKey(selected, CurrentOffset(selected), nm / 1000f); }
@@ -387,8 +396,7 @@ namespace Sniper
             float dist = Vector3.Dot(tr.position - cam.transform.position, cam.transform.forward);
             float mpp = 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Screen.height;
             var w = (cam.transform.right * d.x - cam.transform.up * d.y) * mpp;
-            var local = tr.parent != null ? tr.parent.InverseTransformVector(w) : w;
-            SetKey(bone, CurrentOffset(bone), CurrentMove(bone) + local);
+            SetKey(bone, CurrentOffset(bone), CurrentMove(bone) + transform.InverseTransformVector(w));
         }
 
         // ---------------------------------------------------------------- physics tuning
@@ -453,7 +461,7 @@ namespace Sniper
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label(label, GUILayout.Width(110));
-            v = GUILayout.HorizontalSlider(v, lo, hi, GUILayout.Width(140));
+            v = GUILayout.HorizontalSlider(v, lo, hi, GUILayout.Width(124));
             GUILayout.Label(v.ToString(fmt, CultureInfo.InvariantCulture), GUILayout.Width(50));
             GUILayout.EndHorizontal();
             return v;
