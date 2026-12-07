@@ -17,14 +17,14 @@ namespace Sniper
         public float walkSpeed = 0.287f;
         [Header("Tail springs (base -> tip)")]
         public float[] tailStiffness = { 1500, 1350, 1200, 1080, 970, 870, 780, 700, 630, 570, 520, 480, 450, 420 };
-        [Range(0.1f, 2f)] public float tailDamping = 0.8f;
+        [Range(0.02f, 3f)] public float tailDamping = 0.8f;
         [Header("Ears and belly")]
-        public float earStiffness = 900; [Range(0.1f, 2f)] public float earDamping = 0.45f;
-        public float bellyStiffness = 400; [Range(0.1f, 2f)] public float bellyDamping = 0.4f;
+        public float earStiffness = 900; [Range(0.02f, 3f)] public float earDamping = 0.45f;
+        public float bellyStiffness = 400; [Range(0.02f, 3f)] public float bellyDamping = 0.4f;
         [Header("Spine wave: pelvis leads, loin/chest/neck/head follow on springs")]
         public bool spineWave = true;
         public float[] spineStiffness = { 300, 260, 230, 200 };     // loin, chest, neck base, head stages
-        [Range(0.1f, 2f)] public float spineDamping = 0.45f;
+        [Range(0.02f, 3f)] public float spineDamping = 0.45f;
         public float[] spineGain = { 1.4f, 1.5f, 0.7f, 0.35f };
         public float waveYaw = 1f, wavePitch = 0.6f, waveRoll = 0.9f;
         [Tooltip("Front legs keep their keyed paths while the chest sways (IK).")]
