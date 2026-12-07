@@ -15,29 +15,40 @@ sk, names, idx, parent, pos, tip = load_skeleton()
 NB = len(names)
 
 # ------------------------------------------------------------------ gait parameters
-T = 1.15          # cycle period (s)
+# timing from the reference walk video + cat gait studies (Galvez-Lopez 2011: stride frequency 1.898*v^0.628,
+# lateral-sequence walk only; fore stance ~7% longer than hind)
+T = 0.88          # cycle period (s)
 STRIDE = 0.33     # metres per cycle
 SPEED = STRIDE / T
-DUTY = 0.63       # fraction of cycle each paw is on the ground
+DUTY_H = 0.60     # fraction of cycle each hind paw is on the ground
+DUTY_F = 0.64     # fore paws stay down a little longer
+DUTY = DUTY_H
 K = 32            # keys per cycle
 PHASE = dict(LH=0.00, LF=0.25, RH=0.50, RF=0.75)   # lateral-sequence walk; phase 0 = touchdown
-EXC = STRIDE * DUTY                                  # paw travel during stance
+EXC_H, EXC_F = STRIDE * DUTY_H, STRIDE * DUTY_F     # paw travel during stance
+EXC = EXC_H
 # neutral paw positions (under shoulder / hip), relative to the skeleton so a resized body (Tripo fit) keeps them
 _hu, _fe = pos[idx["HumerusR"]], pos[idx["FemurR"]]
 FRONT_Z, HIND_Z = _hu[2] - 0.008, _fe[2] + 0.004
 FRONT_X, HIND_X = _hu[0] + 0.001, _fe[0] + 0.006                       # front paws under the outer edges of the chest, legs parallel (front video)
-NECK_PITCH = [16, 14, 12, 9]                             # neck reaches forward; bend spread evenly so the withers and nape do not fold
-HEAD_PITCH = 22                                      # head world pitch (+ = nose down)
+# spine (Lumbar6..Thoracic1, + = nose down): slight lumbar arch, then the column dips between the shoulder blades
+# toward the cervicothoracic junction (Macpherson 1998 X-rays; reference video); the neck rises steeply from there
+SPINE_PITCH = [0, -1, -1, 0, 0, 1, 1, 2, 3, 4, 5]
+NECK_PITCH = [-6, -5, -4, -3]                             # neck reaches forward; bend spread evenly so the withers and nape do not fold
+HEAD_PITCH = 16                                      # head world pitch (+ = nose down)
 # body heights vs the rest skeleton (m): the Tripo-fitted cat carries its hips/chest a little lower than its rest
 _tr = sk.get("tripo", {})
 HIP_DY = float(os.environ.get("HIP_DY", _tr.get("walk_hip_dy", 0.0)))
 CHEST_DY = float(os.environ.get("CHEST_DY", _tr.get("walk_chest_dy", 0.0)))
 PAW_Y_F, PAW_Y_H = 0.0155, 0.0155                    # toe joint height above the ground when the pad is down (Tripo paws: ~15 mm)
-LIFT_F, LIFT_H = 0.028, 0.016                        # wrist / hock lift in swing (m)
+LIFT_F, LIFT_H = 0.028, 0.012                        # wrist / hock lift in swing (m)
+FRONT_REACH = 0.02                                   # wrist reaches forward just before touchdown (m)
+HOCK_PUSH = 44.0                                     # hock lifts off the planted hind paw late in stance (deg)
 FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
 
-SCAP_ROT, SCAP_PIVOT = 22.0, 0.4                     # scapula swing (deg each way) and its pivot (fraction top->shoulder joint)
+SCAP_ROT, SCAP_PIVOT = 22.0, 0.12                    # scapula swing (deg each way) and its fulcrum (fraction top->shoulder joint)
 SCAP_GLIDE, SCAP_RISE, SCAP_SINK = 0.009, 0.006, 0.004   # glide over the ribs (m each way), lift under load, rest sink
+SCAP_YIELD = 0.004                                   # brief sink as the paw takes weight
 
 def mj(s): return s * s * s * (10 - 15 * s + 6 * s * s)            # min-jerk 0..1
 def bump(s, peak=0.4):                                               # 0 at ends, 1 at `peak`
@@ -45,12 +56,12 @@ def bump(s, peak=0.4):                                               # 0 at ends
     return math.sin(math.pi * x)
 def ph(u, off): return (u - off) % 1.0
 
-def paw_track(u, off, zN):
+def paw_track(u, off, zN, front=False):
     """Ground-contact point of a paw in root space (z) and whether it is planted. u = cycle phase."""
-    p = ph(u, off)
-    if p < DUTY: return zN + EXC / 2 - EXC * p / DUTY, True, p / DUTY
-    s = (p - DUTY) / (1 - DUTY)
-    return zN - EXC / 2 + EXC * mj(s), False, s
+    p = ph(u, off); D = DUTY_F if front else DUTY_H; X = STRIDE * D
+    if p < D: return zN + X / 2 - X * p / D, True, p / D
+    s = (p - D) / (1 - D)
+    return zN - X / 2 + X * mj(s), False, s
 
 def side_sign(leg): return -1.0 if leg[0] == "L" else 1.0      # leg = "LF", "RH", ...; L = -x
 def deg(x): return math.radians(x)
@@ -61,9 +72,9 @@ def wave(u, *terms):
 
 def body(u):
     zLH = paw_track(u, PHASE["LH"], HIND_Z)[0]; zRH = paw_track(u, PHASE["RH"], HIND_Z)[0]
-    zLF = paw_track(u, PHASE["LF"], FRONT_Z)[0]; zRF = paw_track(u, PHASE["RF"], FRONT_Z)[0]
+    zLF = paw_track(u, PHASE["LF"], FRONT_Z, True)[0]; zRF = paw_track(u, PHASE["RF"], FRONT_Z, True)[0]
     hind_yaw = (zLH - zRH) / EXC      # +1 when left hind is forward
-    front_yaw = (zLF - zRF) / EXC
+    front_yaw = (zLF - zRF) / EXC_F
     # pelvis: highest at each hind mid-stance (inverted pendulum), drops on the swing side, yaws with the hind legs
     mid_h = DUTY / 2
     bob_p = 0.0040 * math.cos(2 * math.pi * 2 * (u - mid_h))
@@ -80,7 +91,7 @@ def body(u):
 SPINE = ["Lumbar6", "Lumbar5", "Lumbar4", "Lumbar3", "Lumbar2", "Lumbar1", "Thoracic5", "Thoracic4", "Thoracic3", "Thoracic2", "Thoracic1"]
 NECK = ["Neck4", "Neck3", "Neck2", "Neck1", "Head"]
 TAIL = ["Tail%02d" % i for i in range(1, 15)]
-TAIL_PITCH = [8, 2, -3, -6, -8, -8, -6, -2, 4, 10, 16, 20, 22, 22]   # droops from the base, hooks up at the tip (ref. walk)
+TAIL_PITCH = [16, 3, 0, -2, -6, -9, -10, -9, -6, -2, 6, 14, 20, 24]   # level for the first third, curves down, tip hooks up (reference video)
 TAIL_SWAY = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.0, 3.0, 3.0]
 
 def unit_x(a): return Rx(deg(a))
@@ -101,7 +112,7 @@ def pose(u):
     sbend = 2.0 * math.sin(2 * math.pi * (u - 0.1))
     sshape = np.array([1, 1, .8, .4, 0, -.4, -.8, -1, -1, -.8, -.5])
     for i, n in enumerate(SPINE):
-        L[idx[n]] = euler_to_R([-dp * wts[i] * -1, dy * wts[i] + sbend * sshape[i] * 0.25, dr * wts[i]])
+        L[idx[n]] = euler_to_R([-dp * wts[i] * -1 + SPINE_PITCH[i], dy * wts[i] + sbend * sshape[i] * 0.25, dr * wts[i]])
     # ---- neck & head: neck a little lower when walking, head held steady (counter-rotation)
     L[idx["Neck4"]] = euler_to_R([NECK_PITCH[0], 0, 0]); L[idx["Neck3"]] = euler_to_R([NECK_PITCH[1], 0, 0])
     L[idx["Neck2"]] = euler_to_R([NECK_PITCH[2], 0, 0]); L[idx["Neck1"]] = euler_to_R([NECK_PITCH[3], 0, 0])
@@ -127,18 +138,21 @@ def pose(u):
     # ---- scapulae: rotate with the humerus and glide up when the leg is under load
     Rw, Pw = fk(parent, pos, L, off)
     for leg in ("LF", "RF"):
-        s = leg[0]; z, planted, q = paw_track(u, PHASE[leg], FRONT_Z)
-        prot = (z - FRONT_Z) / (EXC / 2)               # -1..1, + = paw forward
+        s = leg[0]; z, planted, q = paw_track(u, PHASE[leg], FRONT_Z, True)
+        prot = (z - FRONT_Z) / (EXC_F / 2)             # -1..1, + = paw forward
         load = math.sin(math.pi * q) if planted else 0.0
+        # X-ray (cat shoulder girdle): the blade yields under the body's weight just after touchdown, then
+        # its fulcrum rises to the highest point at mid-stance and is lowest in mid-swing
+        yld = math.sin(math.pi * q / 0.25) if planted and q < 0.25 else 0.0
         sc = idx["Scapula" + s]; hu = idx["Humerus" + s]
-        # the blade is not a limb segment hung off the spine: it pivots about a point ~40% down the blade
-        # (dorsal border swings back as the shoulder joint swings forward), glides forward/back over the ribs,
-        # and rides up above the spine while the leg carries weight (the thorax hangs between the blades)
+        # the blade is not a limb segment hung off the spine: it pivots about a fulcrum near its dorsal (vertebral)
+        # border (X-ray: flexes in swing, extends in stance), glides forward/back over the ribs, and rides up
+        # above the spine while the leg carries weight (the thorax hangs between the blades)
         Rs = unit_x(-SCAP_ROT * prot)
         pv = pos[sc] + SCAP_PIVOT * (pos[hu] - pos[sc])
         o = pv + Rs @ (pos[sc] - pv)
         L[sc] = Rs
-        off[sc] = (o - pos[idx["Thoracic2"]]) + np.array([0, SCAP_RISE * load - SCAP_SINK, SCAP_GLIDE * prot])
+        off[sc] = (o - pos[idx["Thoracic2"]]) + np.array([0, SCAP_RISE * load - SCAP_YIELD * yld - SCAP_SINK, SCAP_GLIDE * prot])
     Rw, Pw = fk(parent, pos, L, off)
     # ---- legs
     for leg in ("LF", "RF", "LH", "RH"):
@@ -186,10 +200,11 @@ def solve_leg(leg, u, L, off):
     a = np.linalg.norm(mid - top); bl = np.linalg.norm(end - mid)
     S = Pw[idx[up]]
     p = ph(u, PHASE[leg])
+    DUTY = DUTY_F if front else DUTY_H; EXC = STRIDE * DUTY
 
     def stance_hand(q):
         # front: carpus stays near rest, extends a little as the leg trails; hind: hock lifts as the leg drives back
-        ang = (-6 + 48 * q ** 2.4) if front else (-8 + 30 * q ** 1.4)
+        ang = (-6 + 48 * q ** 2.4) if front else (-8 + HOCK_PUSH * q ** 2.0)
         return Rx(deg(ang))
     def stance_W(q):
         z = zN + EXC / 2 - EXC * q
@@ -208,7 +223,7 @@ def solve_leg(leg, u, L, off):
         W0, _ = stance_W(1.0); W1, _ = stance_W(0.0)
         # the wrist/hock leads: it arcs forward and up, the paw dangles behind it then reaches
         W = W0 + (W1 - W0) * mj(sw) + np.array([0, lift * bump(sw, 0.42), 0])
-        if front: W = W + np.array([0, 0, 0.012 * bump(sw, 0.7)])   # reach just before touchdown
+        if front: W = W + np.array([0, 0, FRONT_REACH * bump(sw, 0.72)])   # reach just before touchdown
         W = W + np.array([sg * 0.008 * bump(sw, 0.5), 0, 0])          # swing paw clears the standing one
         E, over = two_bone(S, W, a, bl, pole)
         Rup, Rlo = hinge_frames(top, mid, end, S, E, W)
@@ -218,7 +233,7 @@ def solve_leg(leg, u, L, off):
             Rlo_ = hinge_frames(top, mid, end, S, EE, WW)[1]
             return R_to_euler(Rlo_.T @ Rh_)[0]
         r0 = rel_angle(W0, stance_hand(1.0)); r1 = rel_angle(W1, stance_hand(0.0))
-        fold = flex * bump(sw, 0.38 if front else 0.33)
+        fold = flex * bump(sw, 0.30 if front else 0.33)   # front: sharp wrist fold right after lift-off (video)
         rel = r0 + (r1 - r0) * mj(sw) + fold
         Rh = Rlo @ Rx(deg(rel))
         curl = (25 * bump(sw, 0.35) - 12 * bump(sw, 0.88)) if front else (18 * bump(sw, 0.35) - 8 * bump(sw, 0.9))
@@ -299,13 +314,14 @@ for i in sorted({k for o in offs for k in o}):
 
 # physics tuned by eye in the game editor (2026-12-07): spine strength 1.53, lag 1.07, damping .33,
 # side-to-side 1.13, roll .90, up/down 1.61; tail floppiness 2.20, damping 1.02; belly 50 / .10; head .23 / .01
+# spine stiffness was tuned at T=1.15; scaled by (1.15/T)^2 so the wave keeps the same lag in cycle phase
 phys = dict(tail=dict(stiff=[309.9, 278.9, 247.9, 223.1, 200.4, 179.8, 161.2, 144.6, 130.2, 117.8, 107.4, 99.2, 93.0, 86.8], damp=1.02),
             ears=dict(stiff=900, damp=0.45), belly=dict(stiff=50, damp=0.10),
             head=dict(steady=0.23, smooth=0.01),
-            spine=dict(stiff=[262.0, 227.1, 200.9, 174.7], damp=0.33, gain=[2.142, 2.295, 1.071, 0.5355], yaw=1.13, pitch=1.61, roll=0.90),
+            spine=dict(stiff=[round(k * (1.15 / T) ** 2, 1) for k in (262.0, 227.1, 200.9, 174.7)], damp=0.33, gain=[2.142, 2.295, 1.071, 0.5355], yaw=1.13, pitch=1.61, roll=0.90),
             legLock=True)
 out = dict(note="Sniper walk keys. Generated by tools/walk.py; the Edit Walk scene's Save button overwrites it with your edits.",
-           period=T, speed=SPEED, stride=STRIDE, duty=DUTY, phases=PHASE, physics=phys, curves=curves)
+           period=T, speed=SPEED, stride=STRIDE, duty=DUTY_H, duty_f=DUTY_F, duty_h=DUTY_H, phases=PHASE, physics=phys, curves=curves)
 with open(os.path.join(DATA, "walk.json"), "w") as f: json.dump(out, f, separators=(",", ":"))
 print("curves", len(curves), "speed %.3f m/s" % SPEED)
 

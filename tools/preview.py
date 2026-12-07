@@ -39,7 +39,7 @@ for pn in pads:
     i = idx[pn]
     W = np.array([Pw[i] + [0, 0, v * f / FPS] for f, (Rw, Pw) in enumerate(frames)])
     leg = pn[-2:].replace("FL","LF").replace("FR","RF").replace("HL","LH").replace("HR","RH")
-    low = np.array([((f / FPS / T - walk["phases"][leg]) % 1.0) < walk["duty"] - 0.02 for f in range(len(W))])
+    low = np.array([((f / FPS / T - walk["phases"][leg]) % 1.0) < walk.get("duty_f" if leg[1] == "F" else "duty_h", walk["duty"]) - 0.02 for f in range(len(W))])
     slide = 0; runs = []; start = None
     for f in range(len(W)):
         if low[f] and start is None: start = f

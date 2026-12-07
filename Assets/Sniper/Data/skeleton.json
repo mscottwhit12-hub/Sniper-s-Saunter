@@ -8304,7 +8304,7 @@
   ],
   "dy": -0.005045504881169737,
   "walk_hip_dy": -0.012,
-  "walk_chest_dy": -0.027,
+  "walk_chest_dy": -0.045,
   "note": "rest skeleton resized to the Tripo model by tools/fit_tripo.py; pos0/tip0 = skeleton.py's"
  }
 }
