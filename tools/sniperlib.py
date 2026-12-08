@@ -7,7 +7,10 @@ import json, os, math
 import numpy as np
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
-DATA = os.path.join(ROOT, "Assets", "Sniper", "Data")
+# SNIPER_CAT=lowpoly: every tool reads/writes the low-poly cat's own data (Assets/Sniper/Data/LowPoly, tools/ref/lowpoly)
+CAT = os.environ.get("SNIPER_CAT", "")
+DATA = os.path.join(ROOT, "Assets", "Sniper", "Data", *(["LowPoly"] if CAT == "lowpoly" else []))
+REF_CAT = os.path.join(ROOT, "tools", "ref", *(["lowpoly"] if CAT == "lowpoly" else []))
 
 def load_skeleton():
     with open(os.path.join(DATA, "skeleton.json")) as f: sk = json.load(f)
@@ -83,12 +86,12 @@ def fk(parent, pos, Rloc, Tloc_override=None):
     return Rw, Pw
 
 def skin(mesh, Rw, Pw, pos):
-    """Linear blend skinning with bindpose = Translate(-restPos)."""
+    """Linear blend skinning. Bindpose = Translate(-restPos), or the mesh's own bind transforms (SNPR v4/v5)."""
     V = mesh["v"]; bi = mesh["bi"]; bw = mesh["bw"]
     out = np.zeros_like(V)
     for k in range(4):
         b = bi[:, k]; w = bw[:, k:k+1]
-        local = V - pos[b]
+        local = np.einsum("nji,nj->ni", mesh["bindR"][b], V - mesh["bindP"][b]) if "bindR" in mesh else V - pos[b]
         out += w * (np.einsum("nij,nj->ni", Rw[b], local) + Pw[b])
     return out
 
@@ -98,7 +101,7 @@ def normals(V, F):
     for k in range(3): np.add.at(vn, F[:, k], n)
     return vn / (np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12)
 
-MESH_PATH = os.path.join(ROOT, "Assets", "Sniper", "Data", "SniperMesh.bytes")
+MESH_PATH = os.path.join(DATA, "SniperMesh.bytes")
 
 def load_mesh(path=None):
     import struct
@@ -118,7 +121,12 @@ def load_mesh(path=None):
     BW = np.frombuffer(b, "<f4", nv * 4, o).reshape(nv, 4).astype(float); o += nv * 16
     (ni,) = rd("i")
     F = np.frombuffer(b, "<i4", ni, o).reshape(-1, 3); o += ni * 4
-    return dict(v=V, c=C, bi=BI, bw=BW, f=F)
+    out = dict(v=V, c=C, bi=BI, bw=BW, f=F)
+    if ver in (3, 5): o += nv * 20                       # normals + UVs
+    if ver >= 4:                                         # bind pose per bone (the modelled pose)
+        bd = np.frombuffer(b, "<f4", nb * 12, o).reshape(nb, 12).astype(float)
+        out["bindR"] = bd[:, :9].reshape(nb, 3, 3); out["bindP"] = bd[:, 9:]
+    return out
 
 # ---------------------------------------------------------------- quaternions (x,y,z,w like Unity)
 def R_to_q(R):

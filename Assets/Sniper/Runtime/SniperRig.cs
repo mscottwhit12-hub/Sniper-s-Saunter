@@ -1,4 +1,5 @@
-// Loads Sniper's skeleton + skinned body from Assets/Sniper/Data/SniperMesh.bytes (written by tools/build_mesh.py)
+// Loads Sniper's skeleton + skinned body from Assets/Sniper/Data/SniperMesh.bytes (tools/build_tripo_mesh.py;
+// the low-poly cat's from Assets/Sniper/Data/LowPoly). SNPR v2 colours, v3 + normals/UVs, v4/v5 = v2/v3 + bind poses.
 // and builds the GameObject: Sniper > Armature > Pelvis > ... (61 bones) + SniperMesh (SkinnedMeshRenderer).
 // Rest pose: every bone has identity rotation; offsets carry the anatomy. Cat faces +Z, metres.
 using System.IO;
@@ -62,19 +63,30 @@ namespace Sniper
 
                 var m = new Mesh { name = "SniperBody", indexFormat = nv < 65535 ? IndexFormat.UInt16 : IndexFormat.UInt32 };   // 16-bit indices: smaller download
                 m.vertices = v; m.colors32 = c; m.triangles = tris; m.boneWeights = bw;
-                var bind = new Matrix4x4[nb];
-                for (int i = 0; i < nb; i++) bind[i] = Matrix4x4.Translate(-d.pos[i]);
-                m.bindposes = bind;
-                if (ver >= 3)
+                if (ver == 3 || ver == 5)
                 {
-                    // v3 (Tripo body): normals smoothed across UV seams + UVs for the texture
+                    // textured (Tripo) body: normals smoothed across UV seams + UVs for the texture
                     var n = new Vector3[nv]; var uv = new Vector2[nv];
                     for (int i = 0; i < nv; i++) n[i] = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
                     for (int i = 0; i < nv; i++) uv[i] = new Vector2(br.ReadSingle(), br.ReadSingle());
                     m.normals = n; m.uv = uv; m.RecalculateTangents();
                     d.textured = true;
                 }
-                else m.RecalculateNormals();
+                else m.RecalculateNormals();   // low-poly body: one vertex set per face -> flat facets
+                var bind = new Matrix4x4[nb];
+                if (ver >= 4)
+                {
+                    // v4/v5: the mesh is stored in its modelled pose; each bone's bind = inverse of its transform in that pose
+                    for (int i = 0; i < nb; i++)
+                    {
+                        var B = Matrix4x4.identity;
+                        for (int rr = 0; rr < 3; rr++) for (int cc = 0; cc < 3; cc++) B[rr, cc] = br.ReadSingle();
+                        B[0, 3] = br.ReadSingle(); B[1, 3] = br.ReadSingle(); B[2, 3] = br.ReadSingle();
+                        bind[i] = B.inverse;
+                    }
+                }
+                else for (int i = 0; i < nb; i++) bind[i] = Matrix4x4.Translate(-d.pos[i]);
+                m.bindposes = bind;
                 m.RecalculateBounds();
                 d.mesh = m;
             }

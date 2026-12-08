@@ -5,7 +5,7 @@ through the fur.   Run after skeleton.py:  python3 tools/build_bones.py
 """
 import os, sys, json, math, struct, importlib.util
 import numpy as np
-from sniperlib import load_skeleton, sdf_field, DATA
+from sniperlib import load_skeleton, sdf_field, DATA, REF_CAT
 sk, names, idx, parent, pos_new, tip_new = load_skeleton()
 # the reference bones are placed in skeleton.py's rest space; with the Tripo body the rest skeleton was then resized
 TR = sk.get("tripo")
@@ -58,7 +58,7 @@ if TR:   # carry every reference bone with its rig bone into the resized rest sk
 # poke-through report: bone surface outside the body
 if TR:
     import igl
-    B = np.load(os.path.join(HERE, "ref", "tripo_rest.npz"))
+    B = np.load(os.path.join(REF_CAT, "tripo_rest.npz"))
     F = igl.signed_distance(V, B["V"], B["F"].astype(np.int64), sign_type=igl.SIGNED_DISTANCE_TYPE_WINDING_NUMBER)[0]
 else:
     F = sdf_field(sk["prims"], V)
@@ -68,6 +68,22 @@ worst = {}
 for b in np.unique(bone_of[out]): worst[names[b]] = round(float(F[out & (bone_of == b)].max() * 1000), 1)
 print("worst poke (mm) per bone:", dict(sorted(worst.items(), key=lambda kv: -kv[1])[:25]))
 np.save("/tmp/bone_poke.npy", np.c_[V, F, bone_of])
+# lighter download: decimate each rig bone's part on its own (labels stay exact), BONES_KEEP of the triangles
+KEEP = float(os.environ.get("BONES_KEEP", .45))
+if KEEP < 1:
+    import pymeshlab as ml
+    NV, NF, NB_ = [], [], []
+    for b in np.unique(bone_of):
+        vm = bone_of == b; fm = vm[rf].all(1)
+        if not fm.any(): continue
+        remap = -np.ones(len(V), int); remap[vm] = np.arange(vm.sum())
+        ms = ml.MeshSet(); ms.add_mesh(ml.Mesh(vertex_matrix=V[vm], face_matrix=remap[rf[fm]]))
+        tgt = max(12, int(fm.sum() * KEEP))
+        if tgt < fm.sum():
+            ms.meshing_decimation_quadric_edge_collapse(targetfacenum=tgt, preservetopology=True, preservenormal=True, qualitythr=.3)
+        mm = ms.current_mesh(); off = sum(len(x) for x in NV)
+        NV.append(mm.vertex_matrix()); NF.append(mm.face_matrix() + off); NB_.append(np.full(len(mm.vertex_matrix()), b))
+    V = np.concatenate(NV); rf = np.concatenate(NF); bone_of = np.concatenate(NB_)
 # write (each vertex weight 1 on its bone)
 IVORY = np.array([.90, .86, .77])
 shade = np.clip(0.80 + 0.25 * (V[:, 1] / 0.3), 0.8, 1.05)

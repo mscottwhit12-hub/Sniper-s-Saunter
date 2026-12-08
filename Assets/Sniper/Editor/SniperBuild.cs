@@ -71,7 +71,11 @@ namespace Sniper.EditorTools
                 var report = BuildPipeline.BuildPlayer(opts);
                 Debug.Log($"Sniper build: {report.summary.result}, {report.summary.totalErrors} errors, {report.summary.totalSize / (1024 * 1024)} MB at {path}");
                 if (report.summary.result != BuildResult.Succeeded) { EditorApplication.Exit(1); return; }
-                try { SniperAssets.DumpPoses("build/preview/poses.bin"); }
+                try
+                {
+                    SniperAssets.DumpPoses("build/preview/poses.bin");
+                    if (File.Exists(SniperAssets.LowPolyCat.MeshBytes)) SniperAssets.DumpPoses("build/preview/poses_lowpoly.bin", cat: SniperAssets.LowPolyCat);
+                }
                 catch (Exception e) { Debug.LogError("Sniper preview dump failed (build is fine): " + e); }
             }
             catch (Exception e)

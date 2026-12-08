@@ -1,7 +1,7 @@
 // Web build test scene: Sniper walks in a straight line at constant speed across a meadow.
 // Keys: 1 front-on (same angle and distance as the reference video)  2 side  3 three-quarter  4 close front  5 top
 //       right-drag orbit, wheel zoom   Space pause   S slow motion   P physics layer on/off
-//       E pose editor (click bones, rotate, export corrections)   O reference video overlay
+//       E pose editor (click bones, rotate, export corrections)   O reference video overlay   M switch cat (Tripo / low poly)
 using UnityEngine;
 
 namespace Sniper
@@ -9,11 +9,12 @@ namespace Sniper
     public class WalkDemo : MonoBehaviour
     {
         public GameObject sniperPrefab;
+        public GameObject lowPolyPrefab;    // the faceted low-poly Sniper (own fitted skeleton and walk)
         public Material worldMat;
         public Texture2D refAtlas;          // 9x9 frames cropped from "cat walking towards" (x 240-440, y 20-280 of 640x360)
         GameObject cat; WalkPhysics phys; Camera cam; PoseEditor pe; SkeletonView sv;
         float orbitYaw = 150f, orbitPitch = 12f, orbitDist = 1.0f;
-        int view = 1; bool paused; int slow; float speed = 0.287f;
+        int view = 1; bool paused; bool lowPoly; int slow; float speed = 0.287f;
         static readonly float[] slowSteps = { 1f, 0.5f, 0.25f };
         const float Wrap = 30f;
 
@@ -36,16 +37,30 @@ namespace Sniper
             sun.shadows = LightShadows.Soft; sun.transform.rotation = Quaternion.Euler(42f, 155f, 0f);   // from in front and to the side: the face is lit in the front view
 
             BuildWorld();
-            if (sniperPrefab != null)
-            {
-                cat = Instantiate(sniperPrefab, Vector3.zero, Quaternion.identity);
-                cat.name = "Sniper";
-                phys = cat.GetComponent<WalkPhysics>();
-                if (phys != null) speed = phys.walkSpeed;
-                sv = cat.GetComponent<SkeletonView>();
-                pe = cat.AddComponent<PoseEditor>();
-                pe.cam = cam;
-            }
+            SpawnCat();
+        }
+
+        /// (Re)creates the current cat where the old one was walking.
+        void SpawnCat()
+        {
+            var prefab = lowPoly && lowPolyPrefab != null ? lowPolyPrefab : sniperPrefab;
+            if (prefab == null) return;
+            Vector3 at = Vector3.zero; bool overlay = false;
+            if (cat != null) { at = cat.transform.position; overlay = pe != null && pe.overlay.on; Destroy(cat); }
+            cat = Instantiate(prefab, at, Quaternion.identity);
+            cat.name = "Sniper";
+            phys = cat.GetComponent<WalkPhysics>();
+            if (phys != null) speed = phys.walkSpeed;
+            sv = cat.GetComponent<SkeletonView>();
+            pe = cat.AddComponent<PoseEditor>();
+            pe.cam = cam; pe.overlay.on = overlay;
+        }
+
+        void ToggleCat()
+        {
+            if (lowPolyPrefab == null) return;
+            if (pe != null && pe.editing) pe.editing = false;
+            lowPoly = !lowPoly; SpawnCat();
         }
 
         void Update()
@@ -55,6 +70,7 @@ namespace Sniper
             if (InputShim.Down(InputShim.K.Digit3)) view = 3;
             if (InputShim.Down(InputShim.K.Digit4)) view = 4;
             if (InputShim.Down(InputShim.K.Digit5)) view = 5;
+            if (InputShim.Down(InputShim.K.M)) ToggleCat();
             if (InputShim.Down(InputShim.K.E) && pe != null) { pe.editing = !pe.editing; paused = false; if (pe.editing && !pe.overlay.on) view = 2; }
             if (InputShim.Down(InputShim.K.O) && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
             bool editing = pe != null && pe.editing;
@@ -151,7 +167,7 @@ namespace Sniper
             float ui = Mathf.Max(1f, Screen.height / 800f);
             var old = GUI.matrix; GUI.matrix = Matrix4x4.Scale(new Vector3(ui, ui, 1));
             GUI.color = new Color(1, 1, 1, 0.92f);
-            GUILayout.BeginArea(new Rect(10, 10, 380, 150), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(10, 10, 380, 178), GUI.skin.box);
             GUILayout.Label("Sniper's Saunter: walk test");
             GUILayout.Label("1 front (video angle)  2 side  3 three-quarter  4 close  5 top\nright-drag orbit, wheel zoom   Space pause   S slow-mo (" + slowSteps[slow] + "x)");
             GUILayout.BeginHorizontal();
@@ -160,6 +176,7 @@ namespace Sniper
             if (GUILayout.Button("Physics (P): " + (phys != null && phys.simulate ? "on" : "off")) && phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
             GUILayout.EndHorizontal();
             if (sv != null && GUILayout.Button("View (X): " + SkeletonView.Names[sv.mode])) sv.Cycle();
+            if (lowPolyPrefab != null && GUILayout.Button("Cat (M): " + (lowPoly ? "low poly" : "Tripo"))) ToggleCat();
             if (sv != null && sv.mode != 0) GUILayout.Label("Skeleton: \"Feline Skeleton Dec\" by westerly, CC-BY-4.0");
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = Color.white;

@@ -30,6 +30,7 @@ namespace Sniper.EditorTools
             if (!System.IO.File.Exists(SniperAssets.PrefabPath)) SniperAssets.RebuildAll();
             var demo = new GameObject("WalkDemo").AddComponent<WalkDemo>();
             demo.sniperPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SniperAssets.PrefabPath);
+            demo.lowPolyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SniperAssets.LowPolyPrefabPath);
             demo.worldMat = AssetDatabase.LoadAssetAtPath<Material>(SniperAssets.WorldMatPath);
             demo.refAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Sniper/Reference/walk_ref_atlas.jpg");
             if (!demo.sniperPrefab || !demo.worldMat) Debug.LogError("Sniper: generated prefab/material missing. Run Sniper > Rebuild Sniper.");

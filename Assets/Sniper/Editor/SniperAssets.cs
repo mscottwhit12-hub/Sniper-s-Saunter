@@ -48,6 +48,26 @@ namespace Sniper.EditorTools
         public const string GhostMatPath = Gen + "/SniperGhost.mat";
         const string HashFile = "Library/SniperWalkJson.hash";
 
+        /// One cat = its data folder (mesh, skeleton, walk, bones) and its generated assets. The Tripo cat keeps the
+        /// paths above; the low-poly cat lives in Data/LowPoly and Generated/LowPoly.
+        public class Cat
+        {
+            public string name, data, gen;
+            public string Prefab => gen + "/" + name + ".prefab";
+            public string Clip => gen + "/SniperWalk.anim";
+            public string Ctrl => gen + "/SniperWalk.controller";
+            public string MeshAsset => gen + "/SniperMesh.asset";
+            public string SkinMat => gen + "/SniperSkin.mat";
+            public string BonesAsset => gen + "/SniperBones.asset";
+            public string MeshBytes => data + "/SniperMesh.bytes";
+            public string BonesBytes => data + "/SniperBones.bytes";
+            public string WalkJson => data + "/walk.json";
+            public string SkeletonJson => data + "/skeleton.json";
+        }
+        public static readonly Cat MainCat = new Cat { name = "Sniper", data = "Assets/Sniper/Data", gen = Gen };
+        public static readonly Cat LowPolyCat = new Cat { name = "SniperLowPoly", data = "Assets/Sniper/Data/LowPoly", gen = Gen + "/LowPoly" };
+        public const string LowPolyPrefabPath = Gen + "/LowPoly/SniperLowPoly.prefab";
+
         static SniperAssets()
         {
             if (Application.isBatchMode) return;
@@ -78,8 +98,8 @@ namespace Sniper.EditorTools
         static string StoredHash() => File.Exists(HashFile) ? File.ReadAllText(HashFile) : "";
         static void StoreHash() { File.WriteAllText(HashFile, JsonHash()); }
 
-        public static SniperRig.Data LoadRig() => SniperRig.Load(File.ReadAllBytes(MeshBytes));
-        public static WalkData LoadWalk() => JsonUtility.FromJson<WalkData>(File.ReadAllText(WalkJson));
+        public static SniperRig.Data LoadRig(Cat c = null) => SniperRig.Load(File.ReadAllBytes((c ?? MainCat).MeshBytes));
+        public static WalkData LoadWalk(Cat c = null) => JsonUtility.FromJson<WalkData>(File.ReadAllText((c ?? MainCat).WalkJson));
 
         static Material EnsureMat(string path, string shader, Color tint)
         {
@@ -98,8 +118,18 @@ namespace Sniper.EditorTools
         {
             Directory.CreateDirectory(Gen);
             AssetDatabase.Refresh();
-            var rig = LoadRig();
-            var walk = LoadWalk();
+            RebuildCat(MainCat);
+            if (File.Exists(LowPolyCat.MeshBytes)) RebuildCat(LowPolyCat);
+            StoreHash();
+        }
+
+        public static void RebuildCat(Cat cat)
+        {
+            if (!Directory.Exists(cat.gen)) { Directory.CreateDirectory(cat.gen); AssetDatabase.Refresh(); }
+            var rig = LoadRig(cat);
+            var walk = LoadWalk(cat);
+            string MeshPath = cat.MeshAsset, SkinMatPath = cat.SkinMat, CtrlPath = cat.Ctrl, BonesBytes = cat.BonesBytes,
+                   BonesMeshPath = cat.BonesAsset, PrefabPath = cat.Prefab;
 
             // mesh asset (replaced in place so references survive)
             var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath);
@@ -128,7 +158,7 @@ namespace Sniper.EditorTools
             EnsureMat(WorldMatPath, "Sniper/VertexColorLit", Color.white);
 
             // clip + controller first, so the prefab can reference them
-            var clip = WriteClip(rig, walk);
+            var clip = WriteClip(rig, walk, cat.Clip);
             var ctrl = AssetDatabase.LoadAssetAtPath<AnimatorController>(CtrlPath);
             if (ctrl == null) ctrl = AnimatorController.CreateAnimatorControllerAtPathWithClip(CtrlPath, clip);
 
@@ -156,7 +186,7 @@ namespace Sniper.EditorTools
             }
             // joint linkages (type + range of motion) from skeleton.json
             var jl = go.AddComponent<JointLimits>();
-            var sj = JsonUtility.FromJson<SkelJoints>(File.ReadAllText("Assets/Sniper/Data/skeleton.json"));
+            var sj = JsonUtility.FromJson<SkelJoints>(File.ReadAllText(cat.SkeletonJson));
             if (sj != null && sj.joint_list != null)
             {
                 jl.joints = new JointLimits.Joint[sj.joint_list.Length];
@@ -172,11 +202,11 @@ namespace Sniper.EditorTools
             anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             var phys = go.AddComponent<WalkPhysics>();
             ApplyPhysics(phys, rig, walk);
+            go.name = cat.name;
             PrefabUtility.SaveAsPrefabAsset(go, PrefabPath);
             UnityEngine.Object.DestroyImmediate(go);
             AssetDatabase.SaveAssets();
-            StoreHash();
-            Debug.Log($"Sniper rebuilt: {rig.names.Length} bones, {mesh.vertexCount} verts, walk {walk.period:0.00}s @ {walk.speed:0.000} m/s");
+            Debug.Log($"{cat.name} rebuilt: {rig.names.Length} bones, {mesh.vertexCount} verts, walk {walk.period:0.00}s @ {walk.speed:0.000} m/s");
         }
 
         public static void ApplyPhysics(WalkPhysics phys, SniperRig.Data rig, WalkData walk)
@@ -204,7 +234,7 @@ namespace Sniper.EditorTools
             }
         }
 
-        static AnimationClip WriteClip(SniperRig.Data rig, WalkData walk)
+        static AnimationClip WriteClip(SniperRig.Data rig, WalkData walk, string clipPath = null)
         {
             var fresh = new AnimationClip { name = "SniperWalk", frameRate = 60 };
             foreach (var c in walk.curves)
@@ -228,8 +258,9 @@ namespace Sniper.EditorTools
             settings.loopTime = true;
             AnimationUtility.SetAnimationClipSettings(fresh, settings);
 
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
-            if (clip == null) { AssetDatabase.CreateAsset(fresh, ClipPath); clip = fresh; }
+            clipPath = clipPath ?? ClipPath;
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+            if (clip == null) { AssetDatabase.CreateAsset(fresh, clipPath); clip = fresh; }
             else { EditorUtility.CopySerialized(fresh, clip); clip.name = "SniperWalk"; EditorUtility.SetDirty(clip); }
             return clip;
         }
@@ -293,10 +324,11 @@ namespace Sniper.EditorTools
         }
 
         /// CI: sample the clip + physics exactly as Play mode would, dump bone poses for the preview renderer.
-        public static void DumpPoses(string path, float fps = 30f, int cycles = 2)
+        public static void DumpPoses(string path, float fps = 30f, int cycles = 2, Cat cat = null)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
-            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(ClipPath);
+            cat = cat ?? MainCat;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(cat.Prefab);
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(cat.Clip);
             var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
             try
             {

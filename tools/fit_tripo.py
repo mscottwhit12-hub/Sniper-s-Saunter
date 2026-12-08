@@ -23,11 +23,14 @@ sk, names, idx, parent, pos, tip = sl.load_skeleton(); sl.PARENT_CACHE = parent
 if "tripo" in sk: pos = np.array(sk["tripo"]["pos0"]); tip = np.array(sk["tripo"]["tip0"])
 NB = len(names)
 fur = sl.load_mesh(os.path.join(HERE, "ref", "fur_mesh.bytes"))
-T = np.load(os.path.join(HERE, "ref", "tripo_cat.npz"))
+T = np.load(os.path.join(sl.REF_CAT, "tripo_cat.npz"))
 TV = T["v"].astype(float); TF = T["f"]; pid = T["pid"]
 # merged positions + normals for the Tripo surface
 P = np.zeros((pid.max() + 1, 3)); P[pid] = TV
 Fm = pid[TF]
+if len(P) < 8000:   # low-poly cat: split its flat faces (same shape) so ICP has enough surface samples
+    import trimesh
+    for _ in range(2): P, Fm = trimesh.remesh.subdivide(P, Fm)
 fn = np.cross(P[Fm[:, 1]] - P[Fm[:, 0]], P[Fm[:, 2]] - P[Fm[:, 0]])
 PN = np.zeros_like(P)
 for k in range(3): np.add.at(PN, Fm[:, k], fn)
@@ -43,8 +46,10 @@ front, hind = fr[:2], fr[2:]
 LM_T = {"ToesFL": min(front, key=lambda p: p[0]), "ToesFR": max(front, key=lambda p: p[0]),
         "ToesHL": min(hind, key=lambda p: p[0]), "ToesHR": max(hind, key=lambda p: p[0])}
 LM_T["nose"] = P[P[:, 2].argmax()]
-tl = P[P[:, 2] < -.2]; LM_T["tail"] = tl[tl[:, 1].argmax()]
-hd = P[P[:, 2] > .15]
+if sl.CAT:   # low-poly cat: short upright tail and a shorter body, so the zones are relative to its own length
+    tl = P[P[:, 2] < P[:, 2].min() + .12]; hd = P[P[:, 2] > P[:, 2].max() - .12]
+else: tl = P[P[:, 2] < -.2]; hd = P[P[:, 2] > .15]
+LM_T["tail"] = tl[tl[:, 1].argmax()]
 LM_T["earL"] = hd[hd[:, 0] < 0][hd[hd[:, 0] < 0][:, 1].argmax()]
 LM_T["earR"] = hd[hd[:, 0] > 0][hd[hd[:, 0] > 0][:, 1].argmax()]
 
@@ -224,5 +229,5 @@ for i in range(NB):
     npos[i] = pos[i] * 1 if p < 0 else npos[p] + S[p] @ (pos[i] - pos[p])
     ntip[i] = npos[i] + S[i] @ (tip[i] - pos[i])
 npos[:, 1] -= 0;
-np.savez(os.path.join(HERE, "ref", "tripo_fit.npz"), x=x, Rw=Rw, Pw=Pw, S=S, g=gs, pos0=pos, tip0=tip, pos=npos, tip=ntip,
+np.savez(os.path.join(sl.REF_CAT, "tripo_fit.npz"), x=x, Rw=Rw, Pw=Pw, S=S, g=gs, pos0=pos, tip0=tip, pos=npos, tip=ntip,
          fur_posed=skin_sub(allf, Rw, Pw, S))
