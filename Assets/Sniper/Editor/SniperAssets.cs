@@ -76,6 +76,9 @@ namespace Sniper.EditorTools
         // "Cat" by Poly by Google (CC-BY 3.0): own fitted rig; its SniperBones.bytes is a linkage (tools/build_linkage.py)
         public static readonly Cat PolyCat = new Cat { name = "SniperPoly", data = "Assets/Sniper/Data/Poly", gen = Gen + "/Poly" };
         public const string PolyPrefabPath = Gen + "/Poly/SniperPoly.prefab";
+        // basic skeleton 2 (tools/skeleton2.py): ring-model bone names, stand-in ring body, clips retargeted from the full rig
+        public static readonly Cat Skel2Cat = new Cat { name = "SniperSkel2", data = "Assets/Sniper/Data/Skel2", gen = Gen + "/Skel2" };
+        public const string Skel2PrefabPath = Gen + "/Skel2/SniperSkel2.prefab";
 
         static SniperAssets()
         {
@@ -130,6 +133,7 @@ namespace Sniper.EditorTools
             RebuildCat(MainCat);
             if (File.Exists(LowPolyCat.MeshBytes)) RebuildCat(LowPolyCat);
             if (File.Exists(PolyCat.MeshBytes)) RebuildCat(PolyCat);
+            if (File.Exists(Skel2Cat.MeshBytes)) RebuildCat(Skel2Cat);
             StoreHash();
         }
 
@@ -242,9 +246,13 @@ namespace Sniper.EditorTools
 
         public static void ApplyPhysics(WalkPhysics phys, SniperRig.Data rig, WalkData walk)
         {
+            // springy bones, by whichever names this rig uses: the full rig's Tail01..14 / Ear2L/R / Belly, or
+            // skeleton 2's t0..t13 / Ear_L/R
             var names = new List<string>();
             for (int i = 1; i <= 14; i++) names.Add("Tail" + i.ToString("00"));
-            names.Add("Ear2L"); names.Add("Ear2R"); names.Add("Belly");
+            for (int i = 0; i <= 13; i++) names.Add("t" + i);
+            names.Add("Ear2L"); names.Add("Ear2R"); names.Add("Ear_L"); names.Add("Ear_R"); names.Add("Belly");
+            names = names.Where(n => rig.IndexOf(n) >= 0).ToList();
             phys.simBones = names.ToArray();
             phys.simTips = names.Select(n => { int i = rig.IndexOf(n); return rig.tips[i] - rig.pos[i]; }).ToArray();
             phys.walkSpeed = walk.speed;

@@ -9,7 +9,7 @@ import numpy as np
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 # SNIPER_CAT=lowpoly: every tool reads/writes the low-poly cat's own data (Assets/Sniper/Data/LowPoly, tools/ref/lowpoly)
 CAT = os.environ.get("SNIPER_CAT", "")
-_CAT_DIR = {"lowpoly": ("LowPoly", "lowpoly"), "poly": ("Poly", "poly")}   # SNIPER_CAT=poly: the Poly by Google cat (linkage skeleton)
+_CAT_DIR = {"lowpoly": ("LowPoly", "lowpoly"), "poly": ("Poly", "poly"), "skel2": ("Skel2", "skel2")}   # SNIPER_CAT=poly: the Poly by Google cat (linkage skeleton)
 DATA = os.path.join(ROOT, "Assets", "Sniper", "Data", *([_CAT_DIR[CAT][0]] if CAT in _CAT_DIR else []))
 REF_CAT = os.path.join(ROOT, "tools", "ref", *([_CAT_DIR[CAT][1]] if CAT in _CAT_DIR else []))
 

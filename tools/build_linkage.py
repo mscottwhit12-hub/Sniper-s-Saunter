@@ -29,20 +29,23 @@ def pin(c, axis, r, L, bone, col):
 
 for i, n in enumerate(names):
     a, b = pos[i], tip[i]; L = np.linalg.norm(b - a)
-    r = .0022 if n.startswith(("Tail", "Ear", "Toes", "Carpal", "Hock")) else .0032
+    r = .0022 if n.startswith(("Tail", "Ear", "Toes", "Carpal", "Hock", "Paw")) or (n[0] == "t" and n[1:].isdigit()) else .0032
+    if n == "Root": continue                # skeleton 2's ground bone: nothing to draw
     if n in ("Head",): r = .005
     rod(a, b, r, i, ROD)
     t = JT.get(n, "ball")
-    if n == "Pelvis":                       # hip bar: the pelvis link joins both hip joints
-        rod(pos[idx["FemurL"]], pos[idx["FemurR"]], .0035, i, ROD)
-    if n == "Thoracic2":                    # shoulder bar between the two shoulder blades
-        rod(pos[idx["ScapulaL"]], pos[idx["ScapulaR"]], .003, i, ROD)
+    FL, FR = ("FemurL", "FemurR") if "FemurL" in idx else ("Femur_L", "Femur_R")
+    SL, SR = ("ScapulaL", "ScapulaR") if "ScapulaL" in idx else ("Scapula_L", "Scapula_R")
+    if n in ("Pelvis", "Hips"):             # hip bar: the pelvis link joins both hip joints
+        rod(pos[idx[FL]], pos[idx[FR]], .0035, i, ROD)
+    if i == parent[idx[SL]]:                # shoulder bar between the two shoulder blades, on their spine bone
+        rod(pos[idx[SL]], pos[idx[SR]], .003, i, ROD)
     if t == "hinge": pin(a, [1, 0, 0], .0042, .016, i, PIN)                       # pin across the limb
     elif t == "spine": ball(a, .0045, i, SPINE)
     elif t in ("twist", "slide"): rod(a - .006 * (b - a) / max(L, 1e-6), a + .006 * (b - a) / max(L, 1e-6), .0048, i, PIN)
-    else: ball(a, .0052 if not n.startswith(("Tail", "Ear")) else .0036, i, BALL)
+    else: ball(a, .0052 if not (n.startswith(("Tail", "Ear", "Eye")) or (n[0] == "t" and n[1:].isdigit())) else .0036, i, BALL)
     p = parent[i]                           # link from the parent's joint when this bone does not start at its tip
-    if p >= 0 and not n.startswith(("Femur", "Scapula")) and np.linalg.norm(a - tip[p]) > .003 and np.linalg.norm(a - pos[p]) > .003:
+    if p >= 0 and names[p] != "Root" and not n.startswith(("Femur", "Scapula")) and np.linalg.norm(a - tip[p]) > .003 and np.linalg.norm(a - pos[p]) > .003:
         rod(pos[p], a, .0018, p, ROD * .9)
     if n == "Head":                         # skull block so the head reads as a head
         m = trimesh.creation.box(extents=[.034, .03, .05]); m.apply_translation((a + b) / 2 + [0, .006, 0]); add(m, i, ROD * .92)

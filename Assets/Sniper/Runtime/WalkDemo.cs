@@ -12,6 +12,7 @@ namespace Sniper
         public GameObject sniperPrefab;
         public GameObject lowPolyPrefab;    // the faceted low-poly Sniper (own fitted skeleton and walk)
         public GameObject polyPrefab;       // "Cat" by Poly by Google (CC-BY 3.0): own fitted rig, linkage skeleton view
+        public GameObject skel2Prefab;      // basic skeleton 2 (ring-model layout) with a stand-in ring body, retargeted clips
         public Material worldMat;
         public Texture2D refAtlas;          // 9x9 frames cropped from "cat walking towards" (x 240-440, y 20-280 of 640x360)
         GameObject cat; WalkPhysics phys; Camera cam; PoseEditor pe; SkeletonView sv;
@@ -70,7 +71,7 @@ namespace Sniper
                 box = hs.BuildBox(worldMat, new Vector3(0, hs.boxHeight, 0));
                 hTime = 0f;
             }
-            else
+            else if (cat.transform.Find("Armature/Pelvis") != null)   // the pose editor drives the full 61-bone rig's names
             {
                 pe = cat.AddComponent<PoseEditor>();
                 pe.cam = cam; pe.overlay.on = overlay;
@@ -86,14 +87,14 @@ namespace Sniper
             SpawnCat();
         }
 
-        static readonly string[] CatNames = { "Tripo", "low poly", "Poly" };
-        GameObject CatPrefab(int i) => i == 1 ? lowPolyPrefab : i == 2 ? polyPrefab : sniperPrefab;
+        static readonly string[] CatNames = { "Tripo", "low poly", "Poly", "skeleton 2" };
+        GameObject CatPrefab(int i) => i == 1 ? lowPolyPrefab : i == 2 ? polyPrefab : i == 3 ? skel2Prefab : sniperPrefab;
 
-        /// next cat that exists: Tripo -> low poly -> Poly -> Tripo
+        /// next cat that exists: Tripo -> low poly -> Poly -> skeleton 2 -> Tripo
         void ToggleCat()
         {
             int n = catIdx;
-            for (int k = 0; k < 3; k++) { n = (n + 1) % 3; if (CatPrefab(n) != null) break; }
+            for (int k = 0; k < CatNames.Length; k++) { n = (n + 1) % CatNames.Length; if (CatPrefab(n) != null) break; }
             if (n == catIdx) return;
             if (pe != null && pe.editing) pe.editing = false;
             catIdx = n; SpawnCat();
@@ -220,9 +221,10 @@ namespace Sniper
             if (GUILayout.Button("Physics (P): " + (hesitate ? "off (keyframed)" : phys != null && phys.simulate ? "on" : "off")) && phys != null && !hesitate) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
             GUILayout.EndHorizontal();
             if (sv != null && GUILayout.Button("View (X): " + SkeletonView.Names[sv.mode])) sv.Cycle();
-            if ((lowPolyPrefab != null || polyPrefab != null) && GUILayout.Button("Cat (M): " + CatNames[catIdx])) ToggleCat();
+            if ((lowPolyPrefab != null || polyPrefab != null || skel2Prefab != null) && GUILayout.Button("Cat (M): " + CatNames[catIdx])) ToggleCat();
             if (GUILayout.Button("Scene (H): " + (hesitate ? "hesitating on a box (keyframed, no physics)" : "walk"))) ToggleScene();
             if (catIdx == 2) GUILayout.Label("Model: \"Cat\" by Poly by Google, CC-BY 3.0" + (sv != null && sv.mode != 0 ? "   (linkage skeleton)" : ""));
+            else if (catIdx == 3) GUILayout.Label("Basic skeleton 2: ring-model bone layout, stand-in ring body (clips retargeted)");
             else if (sv != null && sv.mode != 0) GUILayout.Label("Skeleton: \"Feline Skeleton Dec\" by westerly, CC-BY-4.0");
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = Color.white;

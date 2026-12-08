@@ -73,8 +73,11 @@ namespace Sniper
             for (int i = 0; i < simBones.Length; i++)
             {
                 if (!map.TryGetValue(simBones[i], out var t)) continue;
-                string n = simBones[i]; int kind = n.StartsWith("Tail") ? 0 : n.StartsWith("Ear") ? 1 : 2;
-                int j = kind == 0 ? int.Parse(n.Substring(4)) - 1 : 0;
+                // tail: the full rig's Tail01..Tail14 or skeleton 2's t0..t13 (j = 0 at the base)
+                string n = simBones[i];
+                bool t2 = n.Length >= 2 && n[0] == 't' && char.IsDigit(n[1]);
+                int kind = n.StartsWith("Tail") || t2 ? 0 : n.StartsWith("Ear") ? 1 : 2;
+                int j = kind == 0 ? (t2 ? int.Parse(n.Substring(1)) : int.Parse(n.Substring(4)) - 1) : 0;
                 sims.Add(new Sim { t = t, tip = simTips[i], kind = kind, j = j });
             }
             ready = true;
