@@ -30,7 +30,7 @@
    ]
   },
   {
-   "name": "T9",
+   "name": "Spine_1",
    "parent": "Hips",
    "pos": [
     0.0,
@@ -44,8 +44,8 @@
    ]
   },
   {
-   "name": "T8",
-   "parent": "T9",
+   "name": "Spine_2",
+   "parent": "Spine_1",
    "pos": [
     0.0,
     0.251747,
@@ -58,8 +58,8 @@
    ]
   },
   {
-   "name": "T7",
-   "parent": "T8",
+   "name": "Spine_3",
+   "parent": "Spine_2",
    "pos": [
     0.0,
     0.249784,
@@ -72,8 +72,8 @@
    ]
   },
   {
-   "name": "T6",
-   "parent": "T7",
+   "name": "Spine_4",
+   "parent": "Spine_3",
    "pos": [
     0.0,
     0.243547,
@@ -86,8 +86,8 @@
    ]
   },
   {
-   "name": "T5",
-   "parent": "T6",
+   "name": "Spine_5",
+   "parent": "Spine_4",
    "pos": [
     0.0,
     0.237394,
@@ -100,8 +100,8 @@
    ]
   },
   {
-   "name": "T4",
-   "parent": "T5",
+   "name": "Spine_6",
+   "parent": "Spine_5",
    "pos": [
     0.0,
     0.232325,
@@ -114,8 +114,8 @@
    ]
   },
   {
-   "name": "T3",
-   "parent": "T4",
+   "name": "Spine_7",
+   "parent": "Spine_6",
    "pos": [
     0.0,
     0.227902,
@@ -128,8 +128,8 @@
    ]
   },
   {
-   "name": "T2",
-   "parent": "T3",
+   "name": "Spine_8",
+   "parent": "Spine_7",
    "pos": [
     0.0,
     0.225198,
@@ -142,8 +142,8 @@
    ]
   },
   {
-   "name": "T1",
-   "parent": "T2",
+   "name": "Spine_9",
+   "parent": "Spine_8",
    "pos": [
     0.0,
     0.223636,
@@ -156,8 +156,8 @@
    ]
   },
   {
-   "name": "N1",
-   "parent": "T1",
+   "name": "Neck_1",
+   "parent": "Spine_9",
    "pos": [
     0.0,
     0.226799,
@@ -170,8 +170,8 @@
    ]
   },
   {
-   "name": "N2",
-   "parent": "N1",
+   "name": "Neck_2",
+   "parent": "Neck_1",
    "pos": [
     0.0,
     0.231533,
@@ -184,8 +184,8 @@
    ]
   },
   {
-   "name": "N3",
-   "parent": "N2",
+   "name": "Neck_3",
+   "parent": "Neck_2",
    "pos": [
     0.0,
     0.238093,
@@ -199,7 +199,7 @@
   },
   {
    "name": "Head",
-   "parent": "N3",
+   "parent": "Neck_3",
    "pos": [
     0.0,
     0.246566,
@@ -464,7 +464,7 @@
    ]
   },
   {
-   "name": "t0",
+   "name": "Tail_01",
    "parent": "Hips",
    "pos": [
     0.0,
@@ -478,8 +478,8 @@
    ]
   },
   {
-   "name": "t1",
-   "parent": "t0",
+   "name": "Tail_02",
+   "parent": "Tail_01",
    "pos": [
     0.0,
     0.246219,
@@ -492,8 +492,8 @@
    ]
   },
   {
-   "name": "t2",
-   "parent": "t1",
+   "name": "Tail_03",
+   "parent": "Tail_02",
    "pos": [
     0.0,
     0.240463,
@@ -506,8 +506,8 @@
    ]
   },
   {
-   "name": "t3",
-   "parent": "t2",
+   "name": "Tail_04",
+   "parent": "Tail_03",
    "pos": [
     0.0,
     0.234707,
@@ -520,8 +520,8 @@
    ]
   },
   {
-   "name": "t4",
-   "parent": "t3",
+   "name": "Tail_05",
+   "parent": "Tail_04",
    "pos": [
     0.0,
     0.228952,
@@ -534,8 +534,8 @@
    ]
   },
   {
-   "name": "t5",
-   "parent": "t4",
+   "name": "Tail_06",
+   "parent": "Tail_05",
    "pos": [
     0.0,
     0.223196,
@@ -548,8 +548,8 @@
    ]
   },
   {
-   "name": "t6",
-   "parent": "t5",
+   "name": "Tail_07",
+   "parent": "Tail_06",
    "pos": [
     0.0,
     0.217439,
@@ -562,8 +562,8 @@
    ]
   },
   {
-   "name": "t7",
-   "parent": "t6",
+   "name": "Tail_08",
+   "parent": "Tail_07",
    "pos": [
     0.0,
     0.211684,
@@ -576,8 +576,8 @@
    ]
   },
   {
-   "name": "t8",
-   "parent": "t7",
+   "name": "Tail_09",
+   "parent": "Tail_08",
    "pos": [
     0.0,
     0.205928,
@@ -590,8 +590,8 @@
    ]
   },
   {
-   "name": "t9",
-   "parent": "t8",
+   "name": "Tail_10",
+   "parent": "Tail_09",
    "pos": [
     0.0,
     0.200172,
@@ -604,8 +604,8 @@
    ]
   },
   {
-   "name": "t10",
-   "parent": "t9",
+   "name": "Tail_11",
+   "parent": "Tail_10",
    "pos": [
     0.0,
     0.194417,
@@ -618,8 +618,8 @@
    ]
   },
   {
-   "name": "t11",
-   "parent": "t10",
+   "name": "Tail_12",
+   "parent": "Tail_11",
    "pos": [
     0.0,
     0.18866,
@@ -632,8 +632,8 @@
    ]
   },
   {
-   "name": "t12",
-   "parent": "t11",
+   "name": "Tail_13",
+   "parent": "Tail_12",
    "pos": [
     0.0,
     0.182904,
@@ -646,8 +646,8 @@
    ]
   },
   {
-   "name": "t13",
-   "parent": "t12",
+   "name": "Tail_14",
+   "parent": "Tail_13",
    "pos": [
     0.0,
     0.177149,
@@ -661,7 +661,7 @@
   },
   {
    "name": "Scapula_L",
-   "parent": "T3",
+   "parent": "Spine_7",
    "pos": [
     -0.019306,
     0.243454,
@@ -731,7 +731,7 @@
   },
   {
    "name": "Scapula_R",
-   "parent": "T3",
+   "parent": "Spine_7",
    "pos": [
     0.019306,
     0.243454,
@@ -939,7 +939,7 @@
     180
    ]
   },
-  "T9": {
+  "Spine_1": {
    "type": "spine",
    "min": [
     -11.0,
@@ -952,7 +952,7 @@
     3.67
    ]
   },
-  "T8": {
+  "Spine_2": {
    "type": "spine",
    "min": [
     -11.0,
@@ -965,7 +965,7 @@
     3.67
    ]
   },
-  "T7": {
+  "Spine_3": {
    "type": "spine",
    "min": [
     -11.0,
@@ -978,7 +978,7 @@
     3.67
    ]
   },
-  "T6": {
+  "Spine_4": {
    "type": "spine",
    "min": [
     -17.11,
@@ -991,7 +991,7 @@
     6.11
    ]
   },
-  "T5": {
+  "Spine_5": {
    "type": "spine",
    "min": [
     -9.78,
@@ -1004,7 +1004,7 @@
     12.22
    ]
   },
-  "T4": {
+  "Spine_6": {
    "type": "spine",
    "min": [
     -7.33,
@@ -1017,7 +1017,7 @@
     9.78
    ]
   },
-  "T3": {
+  "Spine_7": {
    "type": "spine",
    "min": [
     -7.33,
@@ -1030,7 +1030,7 @@
     11.0
    ]
   },
-  "T2": {
+  "Spine_8": {
    "type": "spine",
    "min": [
     -7.33,
@@ -1043,7 +1043,7 @@
     11.0
    ]
   },
-  "T1": {
+  "Spine_9": {
    "type": "spine",
    "min": [
     -9.78,
@@ -1056,7 +1056,7 @@
     11.0
    ]
   },
-  "N1": {
+  "Neck_1": {
    "type": "spine",
    "min": [
     -33.33,
@@ -1069,7 +1069,7 @@
     16.0
    ]
   },
-  "N2": {
+  "Neck_2": {
    "type": "spine",
    "min": [
     -21.33,
@@ -1082,7 +1082,7 @@
     13.33
    ]
   },
-  "N3": {
+  "Neck_3": {
    "type": "spine",
    "min": [
     -40.0,
@@ -1342,7 +1342,7 @@
     45
    ]
   },
-  "t0": {
+  "Tail_01": {
    "type": "ball",
    "min": [
     -40,
@@ -1355,7 +1355,7 @@
     15
    ]
   },
-  "t1": {
+  "Tail_02": {
    "type": "ball",
    "min": [
     -40,
@@ -1368,7 +1368,7 @@
     15
    ]
   },
-  "t2": {
+  "Tail_03": {
    "type": "ball",
    "min": [
     -40,
@@ -1381,7 +1381,7 @@
     15
    ]
   },
-  "t3": {
+  "Tail_04": {
    "type": "ball",
    "min": [
     -40,
@@ -1394,7 +1394,7 @@
     15
    ]
   },
-  "t4": {
+  "Tail_05": {
    "type": "ball",
    "min": [
     -40,
@@ -1407,7 +1407,7 @@
     15
    ]
   },
-  "t5": {
+  "Tail_06": {
    "type": "ball",
    "min": [
     -40,
@@ -1420,7 +1420,7 @@
     15
    ]
   },
-  "t6": {
+  "Tail_07": {
    "type": "ball",
    "min": [
     -40,
@@ -1433,7 +1433,7 @@
     15
    ]
   },
-  "t7": {
+  "Tail_08": {
    "type": "ball",
    "min": [
     -40,
@@ -1446,7 +1446,7 @@
     15
    ]
   },
-  "t8": {
+  "Tail_09": {
    "type": "ball",
    "min": [
     -40,
@@ -1459,7 +1459,7 @@
     15
    ]
   },
-  "t9": {
+  "Tail_10": {
    "type": "ball",
    "min": [
     -40,
@@ -1472,7 +1472,7 @@
     15
    ]
   },
-  "t10": {
+  "Tail_11": {
    "type": "ball",
    "min": [
     -40,
@@ -1485,7 +1485,7 @@
     15
    ]
   },
-  "t11": {
+  "Tail_12": {
    "type": "ball",
    "min": [
     -40,
@@ -1498,7 +1498,7 @@
     15
    ]
   },
-  "t12": {
+  "Tail_13": {
    "type": "ball",
    "min": [
     -40,
@@ -1511,7 +1511,7 @@
     15
    ]
   },
-  "t13": {
+  "Tail_14": {
    "type": "ball",
    "min": [
     -40,
@@ -1789,7 +1789,7 @@
    ]
   },
   {
-   "bone": "T9",
+   "bone": "Spine_1",
    "type": "spine",
    "min": [
     -11.0,
@@ -1803,7 +1803,7 @@
    ]
   },
   {
-   "bone": "T8",
+   "bone": "Spine_2",
    "type": "spine",
    "min": [
     -11.0,
@@ -1817,7 +1817,7 @@
    ]
   },
   {
-   "bone": "T7",
+   "bone": "Spine_3",
    "type": "spine",
    "min": [
     -11.0,
@@ -1831,7 +1831,7 @@
    ]
   },
   {
-   "bone": "T6",
+   "bone": "Spine_4",
    "type": "spine",
    "min": [
     -17.11,
@@ -1845,7 +1845,7 @@
    ]
   },
   {
-   "bone": "T5",
+   "bone": "Spine_5",
    "type": "spine",
    "min": [
     -9.78,
@@ -1859,7 +1859,7 @@
    ]
   },
   {
-   "bone": "T4",
+   "bone": "Spine_6",
    "type": "spine",
    "min": [
     -7.33,
@@ -1873,7 +1873,7 @@
    ]
   },
   {
-   "bone": "T3",
+   "bone": "Spine_7",
    "type": "spine",
    "min": [
     -7.33,
@@ -1887,7 +1887,7 @@
    ]
   },
   {
-   "bone": "T2",
+   "bone": "Spine_8",
    "type": "spine",
    "min": [
     -7.33,
@@ -1901,7 +1901,7 @@
    ]
   },
   {
-   "bone": "T1",
+   "bone": "Spine_9",
    "type": "spine",
    "min": [
     -9.78,
@@ -1915,7 +1915,7 @@
    ]
   },
   {
-   "bone": "N1",
+   "bone": "Neck_1",
    "type": "spine",
    "min": [
     -33.33,
@@ -1929,7 +1929,7 @@
    ]
   },
   {
-   "bone": "N2",
+   "bone": "Neck_2",
    "type": "spine",
    "min": [
     -21.33,
@@ -1943,7 +1943,7 @@
    ]
   },
   {
-   "bone": "N3",
+   "bone": "Neck_3",
    "type": "spine",
    "min": [
     -40.0,
@@ -2223,7 +2223,7 @@
    ]
   },
   {
-   "bone": "t0",
+   "bone": "Tail_01",
    "type": "ball",
    "min": [
     -40,
@@ -2237,7 +2237,7 @@
    ]
   },
   {
-   "bone": "t1",
+   "bone": "Tail_02",
    "type": "ball",
    "min": [
     -40,
@@ -2251,7 +2251,7 @@
    ]
   },
   {
-   "bone": "t2",
+   "bone": "Tail_03",
    "type": "ball",
    "min": [
     -40,
@@ -2265,7 +2265,7 @@
    ]
   },
   {
-   "bone": "t3",
+   "bone": "Tail_04",
    "type": "ball",
    "min": [
     -40,
@@ -2279,7 +2279,7 @@
    ]
   },
   {
-   "bone": "t4",
+   "bone": "Tail_05",
    "type": "ball",
    "min": [
     -40,
@@ -2293,7 +2293,7 @@
    ]
   },
   {
-   "bone": "t5",
+   "bone": "Tail_06",
    "type": "ball",
    "min": [
     -40,
@@ -2307,7 +2307,7 @@
    ]
   },
   {
-   "bone": "t6",
+   "bone": "Tail_07",
    "type": "ball",
    "min": [
     -40,
@@ -2321,7 +2321,7 @@
    ]
   },
   {
-   "bone": "t7",
+   "bone": "Tail_08",
    "type": "ball",
    "min": [
     -40,
@@ -2335,7 +2335,7 @@
    ]
   },
   {
-   "bone": "t8",
+   "bone": "Tail_09",
    "type": "ball",
    "min": [
     -40,
@@ -2349,7 +2349,7 @@
    ]
   },
   {
-   "bone": "t9",
+   "bone": "Tail_10",
    "type": "ball",
    "min": [
     -40,
@@ -2363,7 +2363,7 @@
    ]
   },
   {
-   "bone": "t10",
+   "bone": "Tail_11",
    "type": "ball",
    "min": [
     -40,
@@ -2377,7 +2377,7 @@
    ]
   },
   {
-   "bone": "t11",
+   "bone": "Tail_12",
    "type": "ball",
    "min": [
     -40,
@@ -2391,7 +2391,7 @@
    ]
   },
   {
-   "bone": "t12",
+   "bone": "Tail_13",
    "type": "ball",
    "min": [
     -40,
@@ -2405,7 +2405,7 @@
    ]
   },
   {
-   "bone": "t13",
+   "bone": "Tail_14",
    "type": "ball",
    "min": [
     -40,
@@ -2686,20 +2686,20 @@
  },
  "rings": {
   "spine": [
-   "T9",
-   "T8",
-   "T7",
-   "T6",
-   "T5",
-   "T4",
-   "T3",
-   "T2",
-   "T1"
+   "Spine_1",
+   "Spine_2",
+   "Spine_3",
+   "Spine_4",
+   "Spine_5",
+   "Spine_6",
+   "Spine_7",
+   "Spine_8",
+   "Spine_9"
   ],
   "neck": [
-   "N1",
-   "N2",
-   "N3"
+   "Neck_1",
+   "Neck_2",
+   "Neck_3"
   ],
   "head": [
    "H1",
@@ -2724,6 +2724,7 @@
    "t12",
    "t13",
    "t14"
-  ]
+  ],
+  "note": "ring names describe the stand-in mesh only; bone names are the fixed contract set"
  }
 }

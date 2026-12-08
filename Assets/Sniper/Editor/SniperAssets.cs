@@ -247,10 +247,10 @@ namespace Sniper.EditorTools
         public static void ApplyPhysics(WalkPhysics phys, SniperRig.Data rig, WalkData walk)
         {
             // springy bones, by whichever names this rig uses: the full rig's Tail01..14 / Ear2L/R / Belly, or
-            // skeleton 2's t0..t13 / Ear_L/R
+            // skeleton 2's Tail_01..Tail_14 / Ear_L/R
             var names = new List<string>();
             for (int i = 1; i <= 14; i++) names.Add("Tail" + i.ToString("00"));
-            for (int i = 0; i <= 13; i++) names.Add("t" + i);
+            for (int i = 1; i <= 14; i++) names.Add("Tail_" + i.ToString("00"));
             names.Add("Ear2L"); names.Add("Ear2R"); names.Add("Ear_L"); names.Add("Ear_R"); names.Add("Belly");
             names = names.Where(n => rig.IndexOf(n) >= 0).ToList();
             phys.simBones = names.ToArray();
