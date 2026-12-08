@@ -40,7 +40,10 @@ WTS = np.array([0.6, 0.9, 1.1, 1.2, 1.2, 1.1, 1.0, 0.9, 0.8, 0.7, 0.5]); WTS /= 
 _hu, _fe = pos[idx["HumerusR"]], pos[idx["FemurR"]]
 PAW_Y = 0.0155
 FRONT = {s: np.array([side_sign(s) * (abs(_hu[0]) + .001), PAW_Y, _hu[2] - .008]) for s in "LR"}
-HIND = {s: np.array([side_sign(s) * (abs(_fe[0]) + .006), PAW_Y, _fe[2] + .004]) for s in "LR"}
+# the video cat stands bunched up on the box: hind paws tucked well forward of the hips (front-to-hind paw spacing
+# ~75 % of a standing cat's), so the hind legs fold forward under the body and the back rounds
+TUCK = float(os.environ.get("HES_TUCK", .065))
+HIND = {s: np.array([side_sign(s) * (abs(_fe[0]) + .006), PAW_Y, _fe[2] + .004 + TUCK]) for s in "LR"}
 EDGE_Z = FRONT["R"][2] + (tip[idx["ToesFR"]][2] - pos[idx["CarpalR"]][2]) + 0.010
 FRONT_REST_Y, HIP_REST_Y = _hu[1], _fe[1]
 
@@ -51,15 +54,15 @@ FRONT_REST_Y, HIP_REST_Y = _hu[1], _fe[1]
 # standing tall); tail: shape name
 TAILS = {
     "hook":   [10, 4, 2, 1, 0, 0, 0, 2, 6, 10, 14, 18, 20, 20],     # up from the rump, tip curls over
-    "raised": [16, 6, 3, 2, 1, 1, 0, 0, 1, 3, 6, 9, 12, 14],         # rising, nearly straight
-    "low":    [14, -6, -8, -6, -3, 0, 3, 6, 10, 14, 16, 16, 14, 12], # back and down, tip curving up
-    "lift":   [16, 4, 1, 0, 0, 2, 4, 8, 11, 14, 16, 16, 14, 12],
+    "raised": [22, 6, 3, 2, 1, 1, 0, 0, 1, 3, 6, 9, 12, 14],         # rising, nearly straight
+    "low":    [30, -2, -6, -6, -3, 0, 3, 6, 10, 14, 16, 16, 14, 12], # back and down, tip curving up
+    "lift":   [28, 4, 1, 0, 0, 2, 4, 8, 11, 14, 16, 16, 14, 12],
 }
 P_PEER = dict(pelY=0.000, pelZ=0.012, pelP=8, shY=.76, nk=9, hP=70, hY=0, hk=0, reach=0, ear=8, scap=0.0, shZ=-.020)
-P_BACK = dict(pelY=-.055, pelZ=-.030, pelP=-4, shY=.80, nk=10, hP=60, hY=0, hk=25, reach=0, ear=6, scap=0.0, shZ=-.045)
-P_TALL = dict(pelY=-.042, pelZ=0.0, pelP=-16, shY=.97, nk=-15, hP=-2, hY=0, hk=14, reach=0, ear=0, scap=.016, shZ=0.004)
-P_DIP = dict(pelY=-.045, pelZ=0.060, pelP=-8, shY=.80, nk=8, hP=56, hY=0, hk=26, reach=0, ear=8, scap=0.0, shZ=-.012)
-P_LEAN = dict(pelY=-.040, pelZ=0.065, pelP=-12, shY=.95, nk=-14, hP=6, hY=0, hk=20, reach=0, ear=6, scap=0.0, shZ=0.012)
+P_BACK = dict(pelY=-.070, pelZ=-.030, pelP=-10, shY=.80, nk=10, hP=60, hY=0, hk=12, reach=0, ear=6, scap=0.0, shZ=-.045)
+P_TALL = dict(pelY=-.068, pelZ=0.0, pelP=-30, shY=1.0, nk=-19, hP=-2, hY=0, hk=0, reach=0, ear=0, scap=.016, shZ=0.004)
+P_DIP = dict(pelY=-.068, pelZ=0.060, pelP=-18, shY=.80, nk=8, hP=56, hY=0, hk=10, reach=0, ear=8, scap=0.0, shZ=-.012)
+P_LEAN = dict(pelY=-.062, pelZ=0.065, pelP=-20, shY=.95, nk=-14, hP=6, hY=0, hk=6, reach=0, ear=6, scap=0.0, shZ=0.012)
 def P(base, **kw): d = dict(base); d.update(kw); return d
 KEYS = [  # (video time, params, tail shape)
     (0.00, P(P_PEER), "hook"),
