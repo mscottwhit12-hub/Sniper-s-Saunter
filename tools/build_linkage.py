@@ -31,6 +31,8 @@ for i, n in enumerate(names):
     a, b = pos[i], tip[i]; L = np.linalg.norm(b - a)
     r = .0022 if n.startswith(("Tail", "Ear", "Toes", "Carpal", "Hock", "Paw")) or (n[0] == "t" and n[1:].isdigit()) else .0032
     if n == "Root": continue                # skeleton 2's ground bone: nothing to draw
+    if parent[i] >= 0 and names[parent[i]] == "Head" and not n.startswith(("Jaw", "Ear")):
+        rod(a, b, .0010, i, ROD); ball(a, .0020, i, BALL); continue   # face rig: small markers on the skull
     if n in ("Head",): r = .005
     rod(a, b, r, i, ROD)
     t = JT.get(n, "ball")

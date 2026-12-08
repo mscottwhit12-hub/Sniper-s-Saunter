@@ -72,7 +72,21 @@ copy0("Head", "Head", "N3"); copy0("Jaw", "Jaw", "Head")
 eyes = sk0["eyes"]
 for sd in "LR":
     e = np.array(eyes[sd]); add("Eye_" + sd, "Head", e, e + [0, 0, .008], "Head")
-for sd in "LR":   # one floppy bone per ear, base to tip
+# face rig (contract): deforming bones under Head for expressions; placed on the skull by fractions of the head bone
+# (back of skull -> nose tip), with no keys yet. Pupil size is a shader / blend-shape parameter, not a bone.
+_hp, _ht = pos0[i0["Head"]], tip0[i0["Head"]]; _hd = _ht - _hp; _HL = np.linalg.norm(_hd)
+def face(f, x, y):                                       # f along the head, x side (m), y up (m)
+    return _hp + f * _hd + np.array([x, y, 0.0])
+FACE = [("Nose", face(.97, 0, .002), [0, 0, .006]),
+        ("UpperLip_L", face(.86, -.008, -.010), [0, -.006, .002]), ("UpperLip_R", face(.86, .008, -.010), [0, -.006, .002]),
+        ("LipCorner_L", face(.70, -.013, -.014), [0, 0, -.006]), ("LipCorner_R", face(.70, .013, -.014), [0, 0, -.006]),
+        ("WhiskerPad_L", face(.84, -.011, -.004), [-.006, 0, 0]), ("WhiskerPad_R", face(.84, .011, -.004), [.006, 0, 0]),
+        ("Brow_L", face(.50, -.016, .022), [0, .004, .004]), ("Brow_R", face(.50, .016, .022), [0, .004, .004])]
+for n, p_, d_ in FACE: add(n, "Head", p_, p_ + np.array(d_), "Head")
+for sd in "LR":
+    e = np.array(sk0["eyes"][sd]); r = sk0["eyes"]["radius"]
+    add("LidUpper_" + sd, "Head", e, e + [0, r, .003], "Head"); add("LidLower_" + sd, "Head", e, e + [0, -r, .003], "Head")
+for sd in "LR":   # one floppy bone per ear, base to tip (two axes: flatten and swivel)
     copy0("Ear_" + sd, "Ear1" + sd, "Head", tip=tip0[i0["Ear2" + sd]], tsrc="Ear2" + sd)
 for k in range(14): copy0("t%d" % k, "Tail%02d" % (k + 1), "Hips" if k == 0 else "t%d" % (k - 1))
 # shoulder blades hang from the spine bone over the full rig's Thoracic2 joint
@@ -102,6 +116,8 @@ def jt(n):
     if n in SPINE_T: src = J0[b["src"]]; k = 11 / 9
     elif n.startswith("N") and n[1:].isdigit(): src = J0[b["src"]]; k = 4 / 3
     elif n.startswith("Eye"): return dict(type="ball", min=[-25, -30, 0], max=[25, 30, 0])
+    elif n.startswith("Lid"): return dict(type="hinge", min=[-40, 0, 0], max=[40, 0, 0])
+    elif n.startswith(("Nose", "UpperLip", "LipCorner", "WhiskerPad", "Brow")): return dict(type="ball", min=[-20] * 3, max=[20] * 3)
     else: src = J0[b["j0"] or b["src"]]; k = 1
     return dict(type=src["type"], min=[round(v * k, 2) for v in src["min"]], max=[round(v * k, 2) for v in src["max"]])
 joints = {n: jt(n) for n in names}
