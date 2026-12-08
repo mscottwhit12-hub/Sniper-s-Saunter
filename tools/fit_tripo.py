@@ -124,6 +124,19 @@ def sdf(Q): return map_coordinates(SDG, ((Q - GLO) / GH).T, order=1, mode="neare
 BR = np.load(os.path.join(HERE, "ref", "bones_rest0.npz")); BV = BR["v"].astype(float); BB = BR["bone"].astype(int)
 bsel = np.random.default_rng(1).choice(len(BV), 4000, replace=False); BV, BB = BV[bsel], BB[bsel]
 MARGIN = .0015
+# dorsal topline: along the back the spinous processes sit just under the skin (cats have little tissue over the
+# lumbar spine), so their tips are pulled to DORSAL_DEPTH under the Tripo surface; otherwise the fit can sink the
+# spine and leave a hump of unboned flesh over the loin
+BV_all = BR["v"].astype(float); BB_all = BR["bone"].astype(int)
+DORSAL = [n for n in names if n.startswith("Lumbar")] + ["Thoracic5", "Thoracic4", "Pelvis"]
+DTIP = []
+for n in DORSAL:
+    m = (BB_all == idx[n]) & (np.abs(BV_all[:, 0]) < .004)
+    DTIP.append((idx[n], BV_all[m][np.argmax(BV_all[m, 1])]))
+DT_B = np.array([b for b, _ in DTIP]); DT_V = np.array([v for _, v in DTIP])
+DORSAL_DEPTH = .005
+def dorsal_tips(Rw, Pw, S):
+    M = np.einsum("nij,njk->nik", Rw[DT_B], S[DT_B]); return np.einsum("nij,nj->ni", M, DT_V - pos[DT_B]) + Pw[DT_B]
 def bones_posed(Rw, Pw, S):
     M = np.einsum("nij,njk->nik", Rw[BB], S[BB]); return np.einsum("nij,nj->ni", M, BV - pos[BB]) + Pw[BB]
 
@@ -165,6 +178,7 @@ SM_I = np.array([i for i in range(NB) if names[i].startswith(("Tail", "Lumbar", 
                  names[parent[i]].startswith(("Tail", "Lumbar", "Thoracic", "Neck"))])
 SM_P = parent[SM_I]
 SMOOTH_W = np.array([.03 if names[i].startswith("Tail") else .05 for i in SM_I])
+DORSAL_W = float(os.environ.get("DORSAL_W", 3.0))
 LMW = dict(ToesFL=4, ToesFR=4, ToesHL=4, ToesHR=4, nose=3, tail=3, earL=2, earR=2)
 def residuals(x, corr_f, corr_t, wf, wt):
     Rw, Pw, S = pose(x)
@@ -175,9 +189,10 @@ def residuals(x, corr_f, corr_t, wf, wt):
     t, gs, rv, sl_, sr = unpack(x)
     r4 = (REG[:, None] * rv).ravel() * math.sqrt(len(fsel) / NB)
     r7 = np.maximum(sdf(bones_posed(Rw, Pw, S)) + MARGIN, 0) * 8 * math.sqrt(len(fsel) / len(BV))
+    r8 = (sdf(dorsal_tips(Rw, Pw, S)) + DORSAL_DEPTH) * DORSAL_W * math.sqrt(len(fsel) / len(DT_B))
     r6 = (SMOOTH_W[:, None] * (rv[SM_I] - rv[SM_P])).ravel() * math.sqrt(len(fsel) / NB)
     r5 = np.concatenate([np.log(sl_), np.log(sr) * .5]) * .01 * math.sqrt(len(fsel) / NG)
-    return np.concatenate([r1, r2, r3 * math.sqrt(len(fsel) / 20), r4, r5, r6, r7])
+    return np.concatenate([r1, r2, r3 * math.sqrt(len(fsel) / 20), r4, r5, r6, r7, r8])
 x = x0.copy()
 for it in range(int(os.environ.get("ICP", 8))):
     Rw, Pw, S = pose(x)
@@ -192,6 +207,8 @@ for it in range(int(os.environ.get("ICP", 8))):
     x = res.x
     Rw, Pw, S = pose(x); Q = skin_sub(sel_all, Rw, Pw, S); Ql = Q[len(fsel):]
     lme = {k: round(float(np.linalg.norm(Ql[lm_off[j]:lm_off[j + 1]].mean(0) - LM_T[k]) * 1000), 1) for j, k in enumerate(LMK)}
+    dd = sdf(dorsal_tips(Rw, Pw, S)) * 1000
+    print("dorsal tip depth mm (want %.0f): %s" % (DORSAL_DEPTH * 1000, np.round(-dd, 1).tolist()))
     bo = sdf(bones_posed(Rw, Pw, S)) > -MARGIN
     print("bones outside/within margin %.1f%%" % (100 * bo.mean()), end="  ")
     print("icp %d  cost %.4f  median fur->tripo %.1f mm  tripo->fur %.1f mm  %.0fs  lm %s" % (

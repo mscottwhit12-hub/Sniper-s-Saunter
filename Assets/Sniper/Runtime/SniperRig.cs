@@ -60,7 +60,7 @@ namespace Sniper
                 var tris = new int[ni];
                 for (int i = 0; i < ni; i++) tris[i] = br.ReadInt32();
 
-                var m = new Mesh { name = "SniperBody", indexFormat = IndexFormat.UInt32 };
+                var m = new Mesh { name = "SniperBody", indexFormat = nv < 65535 ? IndexFormat.UInt16 : IndexFormat.UInt32 };   // 16-bit indices: smaller download
                 m.vertices = v; m.colors32 = c; m.triangles = tris; m.boneWeights = bw;
                 var bind = new Matrix4x4[nb];
                 for (int i = 0; i < nb; i++) bind[i] = Matrix4x4.Translate(-d.pos[i]);

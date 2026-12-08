@@ -47,8 +47,11 @@ HOCK_PUSH = 44.0                                     # hock lifts off the plante
 FLEX_F, FLEX_H = 95.0, 32.0                          # peak paw fold in swing (deg)
 
 SCAP_ROT, SCAP_PIVOT = 22.0, 0.12                    # scapula swing (deg each way) and its fulcrum (fraction top->shoulder joint)
-SCAP_GLIDE, SCAP_RISE, SCAP_SINK = 0.009, 0.006, 0.004   # glide over the ribs (m each way), lift under load, rest sink
-SCAP_YIELD = 0.004                                   # brief sink as the paw takes weight
+SCAP_GLIDE, SCAP_RISE, SCAP_SINK = 0.009, 0.014, 0.004   # glide over the ribs (m each way), lift under load, rest sink
+SCAP_YIELD = 0.004 
+# blade height over the cycle (reference video, frame by frame): low on the ribs through early/mid stance, climbing
+# above the spine late in stance and highest just after lift-off as the leg swings (shoulder blades jut above the back)
+def scap_lift(p): return 0.5 * (1 - math.cos(2 * math.pi * (p - 0.22)))                                  # brief sink as the paw takes weight
 
 def mj(s): return s * s * s * (10 - 15 * s + 6 * s * s)            # min-jerk 0..1
 def bump(s, peak=0.4):                                               # 0 at ends, 1 at `peak`
@@ -152,7 +155,7 @@ def pose(u):
         pv = pos[sc] + SCAP_PIVOT * (pos[hu] - pos[sc])
         o = pv + Rs @ (pos[sc] - pv)
         L[sc] = Rs
-        off[sc] = (o - pos[idx["Thoracic2"]]) + np.array([0, SCAP_RISE * load - SCAP_YIELD * yld - SCAP_SINK, SCAP_GLIDE * prot])
+        off[sc] = (o - pos[idx["Thoracic2"]]) + np.array([0, SCAP_RISE * (scap_lift(ph(u, PHASE[leg])) - 0.5) - SCAP_YIELD * yld - SCAP_SINK, SCAP_GLIDE * prot])
     Rw, Pw = fk(parent, pos, L, off)
     # ---- legs
     for leg in ("LF", "RF", "LH", "RH"):
@@ -236,7 +239,7 @@ def solve_leg(leg, u, L, off):
         fold = flex * bump(sw, 0.30 if front else 0.33)   # front: sharp wrist fold right after lift-off (video)
         rel = r0 + (r1 - r0) * mj(sw) + fold
         Rh = Rlo @ Rx(deg(rel))
-        curl = (25 * bump(sw, 0.35) - 12 * bump(sw, 0.88)) if front else (18 * bump(sw, 0.35) - 8 * bump(sw, 0.9))
+        curl = (25 * bump(sw, 0.35) + 14 * bump(sw, 0.85)) if front else (18 * bump(sw, 0.35) + 10 * bump(sw, 0.85))   # toes point down before touchdown (video)
         toe_rel_world = None
         # ground clearance: the swinging paw's pad must stay above the floor (long Tripo toes would scuff/dip in);
         # unfold the paw toward its touchdown angle, then lift the wrist/hock if that is still not enough
@@ -244,7 +247,7 @@ def solve_leg(leg, u, L, off):
         def pad_low(W_, Rh_, c_):
             tj = W_ + Rh_ @ hand_rest; tt = tj + Rh_ @ Rx(deg(c_)) @ tv
             return min(tj[1], tt[1]) - py
-        CLEAR = 0.004
+        CLEAR = 0.007
         if pad_low(W, Rh, curl) < CLEAR:
             Rflat = stance_hand(0.0)
             for k in range(1, 11):

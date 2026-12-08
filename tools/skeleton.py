@@ -258,8 +258,9 @@ print("head scale (x,y,z):", np.round(HEAD_D, 3), " tail segment %.4f" % TSEG_N)
 # ---- joint linkages: type, axes and range of motion (local Euler deg relative to the rest pose; x = flex/extend in
 # the side plane, y = swing sideways, z = twist). Limb ranges come from feline goniometry (inner joint angles,
 # passive ROM, e.g. Jaeger et al. 2007): converted here to local x ranges for Sniper's rest pose.
+# Forearm y/z tolerance is wide: the elbow's hinge axis is tilted ~7 deg, so deep flexion reads as Euler y/z
 ROM = {  # bone: (type, inner-angle min, max, sideways +-, twist +-, rest is hyperextended)
-    "Humerus": ("ball", 32, 163, 25, 20, False), "Forearm": ("hinge", 22, 163, 14, 16, False), "Carpal": ("hinge", 22, 198, 10, 8, True),
+    "Humerus": ("ball", 32, 163, 25, 20, False), "Forearm": ("hinge", 22, 163, 24, 26, False), "Carpal": ("hinge", 22, 198, 10, 8, True),
     "Metacarpal": ("hinge", 125, 200, 5, 5, False), "ToesF": ("hinge", 120, 280, 12, 5, True),
     "Femur": ("ball", 33, 164, 35, 25, False), "Tibia": ("hinge", 24, 164, 8, 10, False), "Hock": ("hinge", 21, 167, 13, 10, False),
     "Metatarsal": ("hinge", 125, 200, 5, 5, False), "ToesH": ("hinge", 120, 280, 12, 5, True),

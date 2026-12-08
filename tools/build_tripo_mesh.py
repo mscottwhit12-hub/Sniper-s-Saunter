@@ -110,7 +110,7 @@ for i, b in enumerate(sk["bones"]):
     b["pos"] = [round(float(v), 6) for v in npos[i]]
     b["tip"] = [round(float(v), 6) for v in ntip[i]] if b["tip"] else None
 sk["tripo"] = dict(pos0=pos0.round(6).tolist(), tip0=tip0.round(6).tolist(), S=S.round(6).tolist(), dy=float(dy),
-                   walk_hip_dy=-0.012, walk_chest_dy=-0.045,   # walk.py: hips/chest lower than rest (tuned to the joint limits)
+                   walk_hip_dy=-0.012, walk_chest_dy=-0.03,   # walk.py: hips/chest lower than rest (tuned to the joint limits)
                    note="rest skeleton resized to the Tripo model by tools/fit_tripo.py; pos0/tip0 = skeleton.py's")
 json.dump(sk, open(SKP, "w"), indent=1)
 np.savez(os.path.join(HERE, "ref", "tripo_rest.npz"), V=R0, F=Fm, W=W.astype(np.float32))
