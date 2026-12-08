@@ -73,7 +73,7 @@ if os.environ.get("WEIGHTS", "geo") == "geo":
     E = np.concatenate([Fm[:, [0, 1]], Fm[:, [1, 2]], Fm[:, [2, 0]]]); E = np.concatenate([E, E[:, ::-1]])
     Adj = sp.coo_matrix((np.ones(len(E)), (E[:, 0], E[:, 1])), shape=(NP, NP)).tocsr(); Adj.data[:] = 1
     Dinv = sp.diags(1 / np.maximum(np.asarray(Adj.sum(1)).ravel(), 1))
-    for _ in range(int(os.environ.get("WSMOOTH", 0 if sl.CAT else 30))): W = .5 * W + .5 * (Dinv @ Adj @ W)
+    for _ in range(int(os.environ.get("WSMOOTH", 0 if sl.CAT else 80))): W = .5 * W + .5 * (Dinv @ Adj @ W)
     # the shoulder blade glides and turns under the skin: the skin over it follows only partly (rest stays with the trunk)
     SCAP_FOLLOW = float(os.environ.get("SCAP_FOLLOW", .5))
     for sd in "LR":
