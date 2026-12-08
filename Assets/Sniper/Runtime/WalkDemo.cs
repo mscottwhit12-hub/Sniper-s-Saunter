@@ -2,6 +2,7 @@
 // Keys: 1 front-on (same angle and distance as the reference video)  2 side  3 three-quarter  4 close front  5 top
 //       right-drag orbit, wheel zoom   Space pause   S slow motion   P physics layer on/off
 //       E pose editor (click bones, rotate, export corrections)   O reference video overlay   M switch cat (Tripo / low poly)
+//       H scene: walk / hesitating at the edge of a box (15 s keyframed clip from the reference video, no physics)
 using UnityEngine;
 
 namespace Sniper
@@ -15,6 +16,7 @@ namespace Sniper
         GameObject cat; WalkPhysics phys; Camera cam; PoseEditor pe; SkeletonView sv;
         float orbitYaw = 150f, orbitPitch = 12f, orbitDist = 1.0f;
         int view = 1; bool paused; bool lowPoly; int slow; float speed = 0.287f;
+        bool hesitate; HesitateScene hs; GameObject box; float hTime;
         static readonly float[] slowSteps = { 1f, 0.5f, 0.25f };
         const float Wrap = 30f;
 
@@ -40,20 +42,47 @@ namespace Sniper
             SpawnCat();
         }
 
-        /// (Re)creates the current cat where the old one was walking.
+        /// (Re)creates the current cat where the old one was walking (or on the box, in the hesitate scene).
         void SpawnCat()
         {
             var prefab = lowPoly && lowPolyPrefab != null ? lowPolyPrefab : sniperPrefab;
             if (prefab == null) return;
             Vector3 at = Vector3.zero; bool overlay = false;
             if (cat != null) { at = cat.transform.position; overlay = pe != null && pe.overlay.on; Destroy(cat); }
+            if (box != null) { Destroy(box); box = null; }
+            hs = prefab.GetComponent<HesitateScene>();
+            if (hesitate && (hs == null || hs.clip == null)) hesitate = false;
+            if (hesitate) at = new Vector3(0, hs.boxHeight, 0);
+            else at.y = 0;
             cat = Instantiate(prefab, at, Quaternion.identity);
             cat.name = "Sniper";
             phys = cat.GetComponent<WalkPhysics>();
             if (phys != null) speed = phys.walkSpeed;
             sv = cat.GetComponent<SkeletonView>();
-            pe = cat.AddComponent<PoseEditor>();
-            pe.cam = cam; pe.overlay.on = overlay;
+            hs = cat.GetComponent<HesitateScene>();
+            pe = null;
+            if (hesitate)
+            {
+                // keyframed only: no Animator (walk clip), no physics layer, no pose editor; the clip is sampled each frame
+                var anim = cat.GetComponent<Animator>(); if (anim != null) anim.enabled = false;
+                if (phys != null) phys.enabled = false;
+                box = hs.BuildBox(worldMat, new Vector3(0, hs.boxHeight, 0));
+                hTime = 0f;
+            }
+            else
+            {
+                pe = cat.AddComponent<PoseEditor>();
+                pe.cam = cam; pe.overlay.on = overlay;
+            }
+        }
+
+        void ToggleScene()
+        {
+            if (pe != null && pe.editing) pe.editing = false;
+            hesitate = !hesitate; paused = false;
+            if (hesitate) view = 2;
+            if (cat != null) { Destroy(cat); cat = null; }
+            SpawnCat();
         }
 
         void ToggleCat()
@@ -71,15 +100,17 @@ namespace Sniper
             if (InputShim.Down(InputShim.K.Digit4)) view = 4;
             if (InputShim.Down(InputShim.K.Digit5)) view = 5;
             if (InputShim.Down(InputShim.K.M)) ToggleCat();
+            if (InputShim.Down(InputShim.K.H)) ToggleScene();
             if (InputShim.Down(InputShim.K.E) && pe != null) { pe.editing = !pe.editing; paused = false; if (pe.editing && !pe.overlay.on) view = 2; }
             if (InputShim.Down(InputShim.K.O) && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
             bool editing = pe != null && pe.editing;
             if (InputShim.Down(InputShim.K.Space) && !editing) paused = !paused;
             if (InputShim.Down(InputShim.K.S)) slow = (slow + 1) % slowSteps.Length;
             if (InputShim.Down(InputShim.K.X) && sv != null) sv.Cycle();
-            if (InputShim.Down(InputShim.K.P)) { if (phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); } }
+            if (InputShim.Down(InputShim.K.P) && !hesitate) { if (phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); } }
             Time.timeScale = paused ? 0f : slowSteps[slow];
             if (cat == null || editing) return;
+            if (hesitate) { hTime += Time.deltaTime; return; }
             var p = cat.transform.position;
             p.z += speed * Time.deltaTime;
             if (p.z > Wrap) { p.z -= 2 * Wrap; if (phys != null) phys.ResetState(); }
@@ -89,6 +120,12 @@ namespace Sniper
         void LateUpdate()
         {
             if (cat == null || cam == null) return;
+            if (hesitate && hs != null && hs.clip != null)
+            {
+                // 15 s clip, then a one-second hold on the last pose before it starts again
+                float L = hs.clip.length, t = Mathf.Repeat(hTime, L + 1f);
+                hs.clip.SampleAnimation(cat, Mathf.Min(t, L));
+            }
             Vector3 c = cat.transform.position;
             switch (view)
             {
@@ -167,16 +204,17 @@ namespace Sniper
             float ui = Mathf.Max(1f, Screen.height / 800f);
             var old = GUI.matrix; GUI.matrix = Matrix4x4.Scale(new Vector3(ui, ui, 1));
             GUI.color = new Color(1, 1, 1, 0.92f);
-            GUILayout.BeginArea(new Rect(10, 10, 380, 178), GUI.skin.box);
-            GUILayout.Label("Sniper's Saunter: walk test");
+            GUILayout.BeginArea(new Rect(10, 10, 380, 204), GUI.skin.box);
+            GUILayout.Label(hesitate && hs != null && hs.clip != null ? "Sniper's Saunter: hesitating on a box  " + Mathf.Min(Mathf.Repeat(hTime, hs.clip.length + 1f), hs.clip.length).ToString("0.0") + " / " + hs.clip.length.ToString("0.0") + " s" : "Sniper's Saunter: walk test");
             GUILayout.Label("1 front (video angle)  2 side  3 three-quarter  4 close  5 top\nright-drag orbit, wheel zoom   Space pause   S slow-mo (" + slowSteps[slow] + "x)");
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(pe != null && pe.editing ? "Close editor (E)" : "Edit pose (E)") && pe != null) { pe.editing = !pe.editing; paused = false; if (pe.editing && !pe.overlay.on) view = 2; }
             if (GUILayout.Button("Video overlay (O)") && pe != null) { pe.overlay.on = !pe.overlay.on; if (pe.overlay.on) view = 1; }
-            if (GUILayout.Button("Physics (P): " + (phys != null && phys.simulate ? "on" : "off")) && phys != null) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
+            if (GUILayout.Button("Physics (P): " + (hesitate ? "off (keyframed)" : phys != null && phys.simulate ? "on" : "off")) && phys != null && !hesitate) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
             GUILayout.EndHorizontal();
             if (sv != null && GUILayout.Button("View (X): " + SkeletonView.Names[sv.mode])) sv.Cycle();
             if (lowPolyPrefab != null && GUILayout.Button("Cat (M): " + (lowPoly ? "low poly" : "Tripo"))) ToggleCat();
+            if (GUILayout.Button("Scene (H): " + (hesitate ? "hesitating on a box (keyframed, no physics)" : "walk"))) ToggleScene();
             if (sv != null && sv.mode != 0) GUILayout.Label("Skeleton: \"Feline Skeleton Dec\" by westerly, CC-BY-4.0");
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = Color.white;

@@ -27,7 +27,11 @@ namespace Sniper.EditorTools
         public Phases phases; public PhysCfg physics; public WalkCurve[] curves;
     }
 
+    [Serializable] public class HesitateBox { public float height, edge_z, length, width; }
+    [Serializable] public class HesitateData { public string note; public float period; public HesitateBox box; public WalkCurve[] curves; }
+
     [Serializable] public class SkelJoint { public string bone, type; public float[] min, max; }
+
     [Serializable] public class SkelJoints { public SkelJoint[] joint_list; }
 
     [InitializeOnLoad]
@@ -63,6 +67,8 @@ namespace Sniper.EditorTools
             public string BonesBytes => data + "/SniperBones.bytes";
             public string WalkJson => data + "/walk.json";
             public string SkeletonJson => data + "/skeleton.json";
+            public string HesitateJson => data + "/hesitate.json";
+            public string HesitateClip => gen + "/SniperHesitate.anim";
         }
         public static readonly Cat MainCat = new Cat { name = "Sniper", data = "Assets/Sniper/Data", gen = Gen };
         public static readonly Cat LowPolyCat = new Cat { name = "SniperLowPoly", data = "Assets/Sniper/Data/LowPoly", gen = Gen + "/LowPoly" };
@@ -214,6 +220,15 @@ namespace Sniper.EditorTools
             anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
             var phys = go.AddComponent<WalkPhysics>();
             ApplyPhysics(phys, rig, walk);
+            // keyframed "hesitates at the box edge" clip (tools/hesitate.py), played without physics by the test scene
+            if (File.Exists(cat.HesitateJson))
+            {
+                var hj = JsonUtility.FromJson<HesitateData>(File.ReadAllText(cat.HesitateJson));
+                var hc = WriteClip(rig, new WalkData { curves = hj.curves }, cat.HesitateClip, false, "SniperHesitate");
+                var hz = go.AddComponent<HesitateScene>();
+                hz.clip = hc; hz.length = hj.period;
+                if (hj.box != null) { hz.boxHeight = hj.box.height; hz.boxEdgeZ = hj.box.edge_z; hz.boxLength = hj.box.length; hz.boxWidth = hj.box.width; }
+            }
             go.name = cat.name;
             PrefabUtility.SaveAsPrefabAsset(go, PrefabPath);
             UnityEngine.Object.DestroyImmediate(go);
@@ -246,9 +261,9 @@ namespace Sniper.EditorTools
             }
         }
 
-        static AnimationClip WriteClip(SniperRig.Data rig, WalkData walk, string clipPath = null)
+        static AnimationClip WriteClip(SniperRig.Data rig, WalkData walk, string clipPath = null, bool loop = true, string clipName = "SniperWalk")
         {
-            var fresh = new AnimationClip { name = "SniperWalk", frameRate = 60 };
+            var fresh = new AnimationClip { name = clipName, frameRate = 60 };
             foreach (var c in walk.curves)
             {
                 int bi = rig.IndexOf(c.bone);
@@ -267,13 +282,13 @@ namespace Sniper.EditorTools
                 AnimationUtility.SetEditorCurve(fresh, EditorCurveBinding.FloatCurve(rig.PathOf(bi), typeof(Transform), c.prop), curve);
             }
             var settings = AnimationUtility.GetAnimationClipSettings(fresh);
-            settings.loopTime = true;
+            settings.loopTime = loop;
             AnimationUtility.SetAnimationClipSettings(fresh, settings);
 
             clipPath = clipPath ?? ClipPath;
             var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
             if (clip == null) { AssetDatabase.CreateAsset(fresh, clipPath); clip = fresh; }
-            else { EditorUtility.CopySerialized(fresh, clip); clip.name = "SniperWalk"; EditorUtility.SetDirty(clip); }
+            else { EditorUtility.CopySerialized(fresh, clip); clip.name = clipName; EditorUtility.SetDirty(clip); }
             return clip;
         }
 

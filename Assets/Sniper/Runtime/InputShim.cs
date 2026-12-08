@@ -8,7 +8,7 @@ namespace Sniper
 {
     public static class InputShim
     {
-        public enum K { W, A, S, D, Up, Down, Left, Right, Shift, Space, R, M, T, K, Digit1, Digit2, Digit3, F, Digit4, Digit5, P, E, O, X }
+        public enum K { W, A, S, D, Up, Down, Left, Right, Shift, Space, R, M, T, K, Digit1, Digit2, Digit3, F, Digit4, Digit5, P, E, O, X, H }
 
 #if ENABLE_INPUT_SYSTEM
         static Key Map(K k)
@@ -18,7 +18,7 @@ namespace Sniper
                 case K.W: return Key.W; case K.A: return Key.A; case K.S: return Key.S; case K.D: return Key.D;
                 case K.Up: return Key.UpArrow; case K.Down: return Key.DownArrow; case K.Left: return Key.LeftArrow; case K.Right: return Key.RightArrow;
                 case K.Shift: return Key.LeftShift; case K.Space: return Key.Space; case K.R: return Key.R; case K.M: return Key.M;
-                case K.T: return Key.T; case K.K: return Key.K; case K.Digit1: return Key.Digit1; case K.Digit2: return Key.Digit2; case K.Digit3: return Key.Digit3; case K.Digit4: return Key.Digit4; case K.Digit5: return Key.Digit5; case K.P: return Key.P; case K.E: return Key.E; case K.O: return Key.O; case K.X: return Key.X;
+                case K.T: return Key.T; case K.K: return Key.K; case K.Digit1: return Key.Digit1; case K.Digit2: return Key.Digit2; case K.Digit3: return Key.Digit3; case K.Digit4: return Key.Digit4; case K.Digit5: return Key.Digit5; case K.P: return Key.P; case K.E: return Key.E; case K.O: return Key.O; case K.X: return Key.X; case K.H: return Key.H;
                 default: return Key.F;
             }
         }
@@ -43,7 +43,7 @@ namespace Sniper
                 case K.W: return KeyCode.W; case K.A: return KeyCode.A; case K.S: return KeyCode.S; case K.D: return KeyCode.D;
                 case K.Up: return KeyCode.UpArrow; case K.Down: return KeyCode.DownArrow; case K.Left: return KeyCode.LeftArrow; case K.Right: return KeyCode.RightArrow;
                 case K.Shift: return KeyCode.LeftShift; case K.Space: return KeyCode.Space; case K.R: return KeyCode.R; case K.M: return KeyCode.M;
-                case K.T: return KeyCode.T; case K.K: return KeyCode.K; case K.Digit1: return KeyCode.Alpha1; case K.Digit2: return KeyCode.Alpha2; case K.Digit3: return KeyCode.Alpha3; case K.Digit4: return KeyCode.Alpha4; case K.Digit5: return KeyCode.Alpha5; case K.P: return KeyCode.P; case K.E: return KeyCode.E; case K.O: return KeyCode.O; case K.X: return KeyCode.X;
+                case K.T: return KeyCode.T; case K.K: return KeyCode.K; case K.Digit1: return KeyCode.Alpha1; case K.Digit2: return KeyCode.Alpha2; case K.Digit3: return KeyCode.Alpha3; case K.Digit4: return KeyCode.Alpha4; case K.Digit5: return KeyCode.Alpha5; case K.P: return KeyCode.P; case K.E: return KeyCode.E; case K.O: return KeyCode.O; case K.X: return KeyCode.X; case K.H: return KeyCode.H;
                 default: return KeyCode.F;
             }
         }
