@@ -58,6 +58,8 @@ namespace Sniper.EditorTools
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
             PlayerSettings.WebGL.decompressionFallback = true; // works on static hosts that don't send Content-Encoding
             PlayerSettings.runInBackground = true;
+            PlayerSettings.WebGL.dataCaching = true;            // repeat visits load the data file from the browser cache
+            PlayerSettings.SplashScreen.show = false;           // Unity 6: no mandatory splash; saves its 2.8 MB logo + the splash time
             Debug.Log("Sniper: Web graphics APIs set to " + string.Join(", ", apis) + ". Switch platform to Web in Build Profiles, then Build.");
         }
     }

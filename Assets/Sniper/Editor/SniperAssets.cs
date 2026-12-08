@@ -63,6 +63,17 @@ namespace Sniper.EditorTools
         }
 
         const string TexPath = "Assets/Sniper/Data/SniperTex.jpg", NormalTexPath = "Assets/Sniper/Data/SniperNormal.png";
+        static void Crunch(string path, int maxSize, bool normal)
+        {
+            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (ti == null) return;
+            var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            if (ti.textureType == type && ti.maxTextureSize == maxSize && ti.crunchedCompression && ti.compressionQuality == 50) return;
+            ti.textureType = type; ti.maxTextureSize = maxSize;
+            ti.textureCompression = TextureImporterCompression.Compressed;
+            ti.crunchedCompression = true; ti.compressionQuality = 50;
+            ti.SaveAndReimport();
+        }
         static string JsonHash() => File.Exists(WalkJson) ? Hash128.Compute(File.ReadAllText(WalkJson)).ToString() : "";
         static string StoredHash() => File.Exists(HashFile) ? File.ReadAllText(HashFile) : "";
         static void StoreHash() { File.WriteAllText(HashFile, JsonHash()); }
@@ -94,15 +105,16 @@ namespace Sniper.EditorTools
             var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshPath);
             if (mesh == null) { mesh = rig.mesh; AssetDatabase.CreateAsset(mesh, MeshPath); }
             else { EditorUtility.CopySerialized(rig.mesh, mesh); mesh.name = "SniperBody"; }
+            MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);   // smaller web download
 
             var skin = EnsureMat(SkinMatPath, rig.textured ? "Sniper/TexturedLit" : "Sniper/VertexColorLit", Color.white);
             if (rig.textured)
             {
                 // Tripo body: its colour texture (+ normal map) from Assets/Sniper/Data
                 skin.shader = Shader.Find("Sniper/TexturedLit");
+                // web download size: crunched DXT, colour 2048, normal map 1024 (fine detail only)
+                Crunch(TexPath, 2048, false); Crunch(NormalTexPath, 1024, true);
                 var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(TexPath);
-                var nrmImp = AssetImporter.GetAtPath(NormalTexPath) as TextureImporter;
-                if (nrmImp != null && nrmImp.textureType != TextureImporterType.NormalMap) { nrmImp.textureType = TextureImporterType.NormalMap; nrmImp.SaveAndReimport(); }
                 var nrm = AssetDatabase.LoadAssetAtPath<Texture2D>(NormalTexPath);
                 skin.SetTexture("_BaseMap", tex);
                 if (nrm != null) skin.SetTexture("_BumpMap", nrm);
@@ -128,6 +140,7 @@ namespace Sniper.EditorTools
                 bonesMesh = AssetDatabase.LoadAssetAtPath<Mesh>(BonesMeshPath);
                 if (bonesMesh == null) { bonesMesh = bd.mesh; AssetDatabase.CreateAsset(bonesMesh, BonesMeshPath); }
                 else { EditorUtility.CopySerialized(bd.mesh, bonesMesh); bonesMesh.name = "SniperBones"; }
+                MeshUtility.SetMeshCompression(bonesMesh, ModelImporterMeshCompression.High);
                 bonesMat = EnsureMat(BonesMatPath, "Sniper/VertexColorLit", Color.white);
                 if (bonesMat.HasProperty("_Spec")) bonesMat.SetFloat("_Spec", 0.25f);
                 if (bonesMat.HasProperty("_Rim")) bonesMat.SetFloat("_Rim", 0.05f);
