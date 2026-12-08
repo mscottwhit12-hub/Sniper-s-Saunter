@@ -32,8 +32,15 @@ namespace Sniper.EditorTools
             if (!pipe)
             {
                 pipe = UniversalRenderPipelineAsset.Create(renderer);
-                pipe.shadowDistance = 12f;
-                pipe.shadowCascadeCount = 2;
+                // the cat is ~30 cm tall and seen from ~1 m: a short shadow range in 4 cascades and a 4096 map give its
+                // self-shadows (leg on flank) ~1 mm texels instead of blocky, jagged patches
+                pipe.shadowDistance = 6f;
+                pipe.shadowCascadeCount = 4;
+                pipe.shadowNormalBias = 0.6f;
+                var so = new SerializedObject(pipe);
+                var res = so.FindProperty("m_MainLightShadowmapResolution");
+                if (res != null) { res.intValue = 4096; so.ApplyModifiedPropertiesWithoutUndo(); }
+                else Debug.LogWarning("Sniper: URP asset has no m_MainLightShadowmapResolution; keeping the default shadow map size");
                 pipe.msaaSampleCount = 4;
                 pipe.supportsHDR = true;
                 AssetDatabase.CreateAsset(pipe, pipePath);
