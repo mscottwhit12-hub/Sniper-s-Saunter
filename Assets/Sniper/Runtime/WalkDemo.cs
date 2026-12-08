@@ -1,7 +1,7 @@
 // Web build test scene: Sniper walks in a straight line at constant speed across a meadow.
 // Keys: 1 front-on (same angle and distance as the reference video)  2 side  3 three-quarter  4 close front  5 top
 //       right-drag orbit, wheel zoom   Space pause   S slow motion   P physics layer on/off
-//       E pose editor (click bones, rotate, export corrections)   O reference video overlay   M switch cat (Tripo / low poly)
+//       E pose editor (click bones, rotate, export corrections)   O reference video overlay   M switch cat (Tripo / low poly / Poly)
 //       H scene: walk / hesitating at the edge of a box (15 s keyframed clip from the reference video, no physics)
 using UnityEngine;
 
@@ -11,11 +11,12 @@ namespace Sniper
     {
         public GameObject sniperPrefab;
         public GameObject lowPolyPrefab;    // the faceted low-poly Sniper (own fitted skeleton and walk)
+        public GameObject polyPrefab;       // "Cat" by Poly by Google (CC-BY 3.0): own fitted rig, linkage skeleton view
         public Material worldMat;
         public Texture2D refAtlas;          // 9x9 frames cropped from "cat walking towards" (x 240-440, y 20-280 of 640x360)
         GameObject cat; WalkPhysics phys; Camera cam; PoseEditor pe; SkeletonView sv;
         float orbitYaw = 150f, orbitPitch = 12f, orbitDist = 1.0f;
-        int view = 1; bool paused; bool lowPoly; int slow; float speed = 0.287f;
+        int view = 1; bool paused; int catIdx; int slow; float speed = 0.287f;
         bool hesitate; HesitateScene hs; GameObject box; float hTime;
         static readonly float[] slowSteps = { 1f, 0.5f, 0.25f };
         const float Wrap = 30f;
@@ -45,7 +46,7 @@ namespace Sniper
         /// (Re)creates the current cat where the old one was walking (or on the box, in the hesitate scene).
         void SpawnCat()
         {
-            var prefab = lowPoly && lowPolyPrefab != null ? lowPolyPrefab : sniperPrefab;
+            var prefab = CatPrefab(catIdx) ?? sniperPrefab;
             if (prefab == null) return;
             Vector3 at = Vector3.zero; bool overlay = false;
             if (cat != null) { at = cat.transform.position; overlay = pe != null && pe.overlay.on; Destroy(cat); }
@@ -85,11 +86,17 @@ namespace Sniper
             SpawnCat();
         }
 
+        static readonly string[] CatNames = { "Tripo", "low poly", "Poly" };
+        GameObject CatPrefab(int i) => i == 1 ? lowPolyPrefab : i == 2 ? polyPrefab : sniperPrefab;
+
+        /// next cat that exists: Tripo -> low poly -> Poly -> Tripo
         void ToggleCat()
         {
-            if (lowPolyPrefab == null) return;
+            int n = catIdx;
+            for (int k = 0; k < 3; k++) { n = (n + 1) % 3; if (CatPrefab(n) != null) break; }
+            if (n == catIdx) return;
             if (pe != null && pe.editing) pe.editing = false;
-            lowPoly = !lowPoly; SpawnCat();
+            catIdx = n; SpawnCat();
         }
 
         void Update()
@@ -213,9 +220,10 @@ namespace Sniper
             if (GUILayout.Button("Physics (P): " + (hesitate ? "off (keyframed)" : phys != null && phys.simulate ? "on" : "off")) && phys != null && !hesitate) { phys.simulate = !phys.simulate; phys.ResetState(); if (pe != null) pe.SyncSimulateFromGame(); }
             GUILayout.EndHorizontal();
             if (sv != null && GUILayout.Button("View (X): " + SkeletonView.Names[sv.mode])) sv.Cycle();
-            if (lowPolyPrefab != null && GUILayout.Button("Cat (M): " + (lowPoly ? "low poly" : "Tripo"))) ToggleCat();
+            if ((lowPolyPrefab != null || polyPrefab != null) && GUILayout.Button("Cat (M): " + CatNames[catIdx])) ToggleCat();
             if (GUILayout.Button("Scene (H): " + (hesitate ? "hesitating on a box (keyframed, no physics)" : "walk"))) ToggleScene();
-            if (sv != null && sv.mode != 0) GUILayout.Label("Skeleton: \"Feline Skeleton Dec\" by westerly, CC-BY-4.0");
+            if (catIdx == 2) GUILayout.Label("Model: \"Cat\" by Poly by Google, CC-BY 3.0" + (sv != null && sv.mode != 0 ? "   (linkage skeleton)" : ""));
+            else if (sv != null && sv.mode != 0) GUILayout.Label("Skeleton: \"Feline Skeleton Dec\" by westerly, CC-BY-4.0");
             GUILayout.EndArea();
             GUI.matrix = old; GUI.color = Color.white;
         }

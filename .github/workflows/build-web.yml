@@ -72,6 +72,10 @@ jobs:
             echo "--- low-poly cat" >> report.txt
             SNIPER_CAT=lowpoly python3 tools/preview.py preview_lp --poses build/preview/poses_lowpoly.bin >> report.txt 2>&1 || (cat report.txt; exit 1)
           fi
+          if [ -f build/preview/poses_poly.bin ]; then
+            echo "--- Poly cat" >> report.txt
+            SNIPER_CAT=poly python3 tools/preview.py preview_poly --poses build/preview/poses_poly.bin >> report.txt 2>&1 || (cat report.txt; exit 1)
+          fi
           grep -v "^page:" report.txt
 
       - name: Push preview to the 'preview' branch
@@ -82,6 +86,7 @@ jobs:
           cp preview_out/walk_preview.mp4 preview_out/walk_sheet.png build/preview/poses.bin pv/
           cp preview_out/out_0000.png pv/frame0.png
           if [ -d preview_lp ]; then cp preview_lp/walk_preview.mp4 pv/walk_preview_lowpoly.mp4; cp preview_lp/out_0000.png pv/frame0_lowpoly.png; fi
+          if [ -d preview_poly ]; then cp preview_poly/walk_preview.mp4 pv/walk_preview_poly.mp4; cp preview_poly/out_0000.png pv/frame0_poly.png; fi
           grep -v "^page:" report.txt > pv/report.txt
           cd pv && git init -q -b preview && git add .
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Walk preview for ${{ github.sha }}"

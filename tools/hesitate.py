@@ -25,6 +25,8 @@ sk, names, idx, parent, pos, tip = load_skeleton(); sl.PARENT_CACHE = parent
 NB = len(names)
 VIDEO_T, CLIP_T, FPS = 15.23, 15.0, 10
 HEAD_DP = 12.0 if sl.CAT == "lowpoly" else 0.0   # the low-poly head model reads as nose-up at the same head angle
+# the Poly cat has long paws and a long neck: the same crouch would fold its elbows flat, so it crouches 60 % as deep
+CROUCH_K = float(os.environ.get("CROUCH_K", .6 if sl.CAT == "poly" else 1.0))
 BOX_H = 0.203                                     # 8 inches (Unity builds the box; written to the json)
 def deg(x): return math.radians(x)
 def side_sign(s): return -1.0 if s == "L" else 1.0
@@ -131,7 +133,7 @@ def pose(t, p):
         sc = idx["Scapula" + sd]; off[sc] = pos[sc] - pos[parent[sc]] + np.array([0, p["scap"], 0])
     off[idx["Pelvis"]] = pel; L[idx["Pelvis"]] = euler_to_R([p["pelP"], 0, 0])
     # spine: total bend found by bisection so the shoulder sits at the keyed height (+ = arch nose down)
-    target = PAW_Y + p["shY"] * (FRONT_REST_Y - PAW_Y)
+    target = PAW_Y + (1 - (1 - p["shY"]) * CROUCH_K) * (FRONT_REST_Y - PAW_Y)
     def set_spine(th):
         for i, n in enumerate(SPINE): L[idx[n]] = euler_to_R([th * WTS[i], 0, 0])
         return fk(parent, pos, L, off)[1][[idx["HumerusL"], idx["HumerusR"]], 1].mean()
@@ -148,9 +150,18 @@ def pose(t, p):
         hz = fk(parent, pos, L, off)[1][[idx["HumerusL"], idx["HumerusR"]], 2].mean()
         pel = pel + np.array([0, 0, FRONT["R"][2] + p["shZ"] - hz]); off[idx["Pelvis"]] = pel
     solve_spine()
-    for n in NECK: L[idx[n]] = euler_to_R([p["nk"], 0, 0])
-    Rw, Pw = fk(parent, pos, L, off)
-    L[idx["Head"]] = Rw[idx["Neck1"]].T @ euler_to_R([p["hP"] + HEAD_DP, p["hY"], 0])
+    # neck and head; a long-necked cat would push its chin into the box when peering down, so the neck lifts
+    # (less pitch per joint) until the chin and nose clear the box top by 1.5 cm
+    nk = p["nk"]
+    for _ in range(40):
+        for n in NECK: L[idx[n]] = euler_to_R([nk, 0, 0])
+        Rw, Pw = fk(parent, pos, L, off)
+        L[idx["Head"]] = Rw[idx["Neck1"]].T @ euler_to_R([p["hP"] + HEAD_DP, p["hY"], 0])
+        Rw, Pw = fk(parent, pos, L, off)
+        low = [Pw[idx[b]] + Rw[idx[b]] @ (tip[idx[b]] - pos[idx[b]]) for b in ("Head", "Jaw")]
+        over_box = [q[1] for q in low if q[2] < EDGE_Z + .01]
+        if not over_box or min(over_box) >= .015: break
+        nk -= 1.0
     for s in "LR": L[idx["Ear1" + s]] = euler_to_R([p["ear"], side_sign(s) * -4, 0])
     for i, n in enumerate(TAIL): L[idx[n]] = Rx(deg(p["tail"][i]))
     # legs

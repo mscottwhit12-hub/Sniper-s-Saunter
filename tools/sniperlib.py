@@ -9,8 +9,9 @@ import numpy as np
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 # SNIPER_CAT=lowpoly: every tool reads/writes the low-poly cat's own data (Assets/Sniper/Data/LowPoly, tools/ref/lowpoly)
 CAT = os.environ.get("SNIPER_CAT", "")
-DATA = os.path.join(ROOT, "Assets", "Sniper", "Data", *(["LowPoly"] if CAT == "lowpoly" else []))
-REF_CAT = os.path.join(ROOT, "tools", "ref", *(["lowpoly"] if CAT == "lowpoly" else []))
+_CAT_DIR = {"lowpoly": ("LowPoly", "lowpoly"), "poly": ("Poly", "poly")}   # SNIPER_CAT=poly: the Poly by Google cat (linkage skeleton)
+DATA = os.path.join(ROOT, "Assets", "Sniper", "Data", *([_CAT_DIR[CAT][0]] if CAT in _CAT_DIR else []))
+REF_CAT = os.path.join(ROOT, "tools", "ref", *([_CAT_DIR[CAT][1]] if CAT in _CAT_DIR else []))
 
 def load_skeleton():
     with open(os.path.join(DATA, "skeleton.json")) as f: sk = json.load(f)

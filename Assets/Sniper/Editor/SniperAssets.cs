@@ -73,6 +73,9 @@ namespace Sniper.EditorTools
         public static readonly Cat MainCat = new Cat { name = "Sniper", data = "Assets/Sniper/Data", gen = Gen };
         public static readonly Cat LowPolyCat = new Cat { name = "SniperLowPoly", data = "Assets/Sniper/Data/LowPoly", gen = Gen + "/LowPoly" };
         public const string LowPolyPrefabPath = Gen + "/LowPoly/SniperLowPoly.prefab";
+        // "Cat" by Poly by Google (CC-BY 3.0): own fitted rig; its SniperBones.bytes is a linkage (tools/build_linkage.py)
+        public static readonly Cat PolyCat = new Cat { name = "SniperPoly", data = "Assets/Sniper/Data/Poly", gen = Gen + "/Poly" };
+        public const string PolyPrefabPath = Gen + "/Poly/SniperPoly.prefab";
 
         static SniperAssets()
         {
@@ -126,6 +129,7 @@ namespace Sniper.EditorTools
             AssetDatabase.Refresh();
             RebuildCat(MainCat);
             if (File.Exists(LowPolyCat.MeshBytes)) RebuildCat(LowPolyCat);
+            if (File.Exists(PolyCat.MeshBytes)) RebuildCat(PolyCat);
             StoreHash();
         }
 

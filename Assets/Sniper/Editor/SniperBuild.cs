@@ -75,6 +75,7 @@ namespace Sniper.EditorTools
                 {
                     SniperAssets.DumpPoses("build/preview/poses.bin");
                     if (File.Exists(SniperAssets.LowPolyCat.MeshBytes)) SniperAssets.DumpPoses("build/preview/poses_lowpoly.bin", cat: SniperAssets.LowPolyCat);
+                    if (File.Exists(SniperAssets.PolyCat.MeshBytes)) SniperAssets.DumpPoses("build/preview/poses_poly.bin", cat: SniperAssets.PolyCat);
                 }
                 catch (Exception e) { Debug.LogError("Sniper preview dump failed (build is fine): " + e); }
             }
