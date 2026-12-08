@@ -136,7 +136,10 @@ namespace Sniper
                 var bgo = new GameObject("SniperBones");
                 bgo.transform.SetParent(root.transform, false);
                 var b = bgo.AddComponent<SkinnedMeshRenderer>();
-                b.sharedMesh = bonesMesh; b.bones = bones; b.rootBone = bones[0];
+                // the skeleton mesh binds the rig's bones only (the body may add helper bones after them)
+                var bb = bones;
+                if (bonesMesh.bindposes.Length < bones.Length) { bb = new Transform[bonesMesh.bindposes.Length]; System.Array.Copy(bones, bb, bb.Length); }
+                b.sharedMesh = bonesMesh; b.bones = bb; b.rootBone = bones[0];
                 b.quality = SkinQuality.Bone1; b.localBounds = smr.localBounds;
                 b.sharedMaterial = bonesMat != null ? bonesMat : mat;
                 b.shadowCastingMode = ShadowCastingMode.On;

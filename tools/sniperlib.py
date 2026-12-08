@@ -85,9 +85,22 @@ def fk(parent, pos, Rloc, Tloc_override=None):
         else: Rw[i] = Rw[p] @ Rloc[i]; Pw[i] = Pw[p] + Rw[p] @ off
     return Rw, Pw
 
+# helper bones (appended after the rig's bones in SniperMesh.bytes): each sits on a limb joint, child of the limb's
+# parent, and turns half as far as the limb (mirror of HelperBones.cs). Skin across the hip / shoulder blends through it.
+HELPERS = {"HipHelperL": "FemurL", "HipHelperR": "FemurR", "ShoulderHelperL": "HumerusL", "ShoulderHelperR": "HumerusR"}
+HELPER_FACTOR = 0.5
+def with_helpers(names_all, parents_all, Rw, Pw):
+    n0 = len(Rw); ix = {n: i for i, n in enumerate(names_all)}
+    Rw = np.concatenate([Rw, np.zeros((len(names_all) - n0, 3, 3))]); Pw = np.concatenate([Pw, np.zeros((len(names_all) - n0, 3))])
+    for i in range(n0, len(names_all)):
+        d = ix[HELPERS[names_all[i]]]; p = parents_all[i]
+        Rw[i] = Rw[p] @ slerpR(np.eye(3), Rw[p].T @ Rw[d], HELPER_FACTOR); Pw[i] = Pw[d]
+    return Rw, Pw
+
 def skin(mesh, Rw, Pw, pos):
     """Linear blend skinning. Bindpose = Translate(-restPos), or the mesh's own bind transforms (SNPR v4/v5)."""
     V = mesh["v"]; bi = mesh["bi"]; bw = mesh["bw"]
+    if "bone_names" in mesh and len(mesh["bone_names"]) > len(Rw): Rw, Pw = with_helpers(mesh["bone_names"], mesh["bone_parents"], Rw, Pw)
     out = np.zeros_like(V)
     for k in range(4):
         b = bi[:, k]; w = bw[:, k:k+1]
@@ -111,8 +124,9 @@ def load_mesh(path=None):
         nonlocal o; r = struct.unpack_from("<" + fmt, b, o); o += struct.calcsize("<" + fmt); return r
     assert b[:4] == b"SNPR"; o = 4
     ver, nb = rd("ii")
+    bnames, bpar = [], []
     for _ in range(nb):
-        (L,) = rd("B"); o += L; rd("i"); rd("fff")
+        (L,) = rd("B"); bnames.append(b[o:o + L].decode()); o += L; bpar.append(rd("i")[0]); rd("fff")
         if ver >= 2: rd("fff")
     (nv,) = rd("i")
     V = np.frombuffer(b, "<f4", nv * 3, o).reshape(nv, 3).astype(float); o += nv * 12
@@ -121,7 +135,7 @@ def load_mesh(path=None):
     BW = np.frombuffer(b, "<f4", nv * 4, o).reshape(nv, 4).astype(float); o += nv * 16
     (ni,) = rd("i")
     F = np.frombuffer(b, "<i4", ni, o).reshape(-1, 3); o += ni * 4
-    out = dict(v=V, c=C, bi=BI, bw=BW, f=F)
+    out = dict(v=V, c=C, bi=BI, bw=BW, f=F, bone_names=bnames, bone_parents=np.array(bpar))
     if ver in (3, 5): o += nv * 20                       # normals + UVs
     if ver >= 4:                                         # bind pose per bone (the modelled pose)
         bd = np.frombuffer(b, "<f4", nb * 12, o).reshape(nb, 12).astype(float)

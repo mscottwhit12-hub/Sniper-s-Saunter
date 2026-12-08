@@ -67,7 +67,7 @@ if os.environ.get("WEIGHTS", "geo") == "geo":
         if n.startswith("Scapula"): OFF[idx[n]] = float(os.environ.get("SCAP_OFF", .0))
     BANDS = np.full(NB, BAND)
     for n in names:   # upper arm / thigh: wide blend into the trunk, so chest and flank skin turns about half as far as the limb
-        if n.startswith(("Humerus", "Femur")): BANDS[idx[n]] = float(os.environ.get("LIMB_BAND", .1))
+        if n.startswith(("Humerus", "Femur")): BANDS[idx[n]] = float(os.environ.get("LIMB_BAND", .08))
     W = geoweights.compute(P, Fm, NB, seeds, BANDS, h=float(os.environ.get("GEO_H", .003 if sl.CAT else .0025)), offset=OFF)
     # light smoothing over the surface: no hard seams where two bones meet on a dense mesh
     E = np.concatenate([Fm[:, [0, 1]], Fm[:, [1, 2]], Fm[:, [2, 0]]]); E = np.concatenate([E, E[:, ::-1]])
@@ -101,6 +101,35 @@ else:
     Dinv = sp.diags(1 / np.maximum(deg, 1))
     for _ in range(3): W = .5 * W + .5 * (Dinv @ Adj @ W)
     W = np.maximum(W, 0)
+# ---------------------------------------------------------------- helper bones at the hips and shoulders
+# HipHelper (child of Pelvis, on the hip joint) and ShoulderHelper (child of the shoulder blade, on the shoulder joint)
+# turn half as far as the thigh / upper arm (sl.with_helpers, HelperBones.cs). Where skin blends between the limb and
+# the trunk, the middle of that blend is handed to the helper, so the crease turns through the half-way rotation
+# instead of averaging the two ends (which pinches and loses volume).
+names_e = list(names); parent_e = list(parent); NBH = NB
+if os.environ.get("HELPERS", "1") == "1":
+    def anc(i):
+        out = {i}
+        while parent[i] >= 0: i = parent[i]; out.add(i)
+        return out
+    W = np.concatenate([W, np.zeros((len(W), len(sl.HELPERS)))], 1)
+    limbs_all = {i for dn in sl.HELPERS.values() for i in range(NB) if idx[dn] in anc(i)}
+    trunk = [i for i in range(NB) if i not in limbs_all]          # never another leg's bones
+    for hn, dn in sl.HELPERS.items():
+        d = idx[dn]; hp = parent[d]; h = len(names_e); names_e.append(hn); parent_e.append(hp)
+        limb = [i for i in range(NB) if d in anc(i)]                 # the limb: driver and everything below it
+        wl = W[:, limb].sum(1); wt = W[:, trunk].sum(1)               # this limb vs the trunk
+        tot = wl + wt; t = np.where(tot > 0, wl / np.maximum(tot, 1e-9), 0)
+        band = (t > 0) & (t < 1)
+        # trunk side t<.5: trunk -> helper ; limb side t>.5: helper -> limb (tent peaking at t=.5)
+        hw = np.where(band, 1 - np.abs(2 * t - 1), 0) * tot
+        sl_ = np.where(t < .5, (1 - 2 * t) / np.maximum(1 - t, 1e-9), 0.0)   # trunk keeps this fraction of its weight
+        sl2 = np.where(t > .5, (2 * t - 1) / np.maximum(t, 1e-9), 0.0)        # limb keeps this fraction
+        W[:, trunk] = np.where(band[:, None], W[:, trunk] * sl_[:, None], W[:, trunk])
+        W[:, limb] = np.where(band[:, None], W[:, limb] * np.where(t > .5, sl2, 0)[:, None], W[:, limb])
+        W[:, h] = hw
+    NBH = len(names_e)
+    print("helper bones:", names_e[NB:], "vertices using them: %d" % (W[:, NB:].max(1) > .01).sum())
 order = np.argsort(-W, axis=1)[:, :4]
 w4 = np.take_along_axis(W, order, 1); w4 /= np.maximum(w4.sum(1, keepdims=True), 1e-9)
 print("vertices whose 4 strongest bones carry < 90%% of the weight: %d" % (np.take_along_axis(W, order, 1).sum(1) / np.maximum(W.sum(1), 1e-9) < .9).sum())
@@ -111,19 +140,26 @@ print("vertices whose 4 strongest bones carry < 90%% of the weight: %d" % (np.ta
 # has turned away from the modelled pose. (Un-posing the mesh to the straight-legged rest skeleton first, as before,
 # baked an LBS distortion into the rest shape - tail root, rump, neck - that every walk pose then carried.)
 BIND = os.environ.get("BIND", "pose") == "pose"
+# helper bones' rest and modelled-pose transforms
+if NBH > NB:
+    Rw, Pw = sl.with_helpers(names_e, np.array(parent_e), Rw, Pw)
+    hpos = np.array([npos[idx[sl.HELPERS[n]]] for n in names_e[NB:]])
+    htip = hpos + np.array([.012 * (ntip[idx[sl.HELPERS[n]]] - npos[idx[sl.HELPERS[n]]]) / np.linalg.norm(ntip[idx[sl.HELPERS[n]]] - npos[idx[sl.HELPERS[n]]]) for n in names_e[NB:]])
+    npos_w = np.concatenate([npos, hpos]); ntip_w = np.concatenate([ntip, htip])
+else: npos_w, ntip_w = npos, ntip
 # the rest-pose shape (standard LBS at the rest skeleton): build_bones.py's poke check, and the mesh when BIND=rest
 R0 = np.zeros_like(P)
 for k in range(4):
-    b = order[:, k]; R0 += w4[:, k:k + 1] * (np.einsum("nji,nj->ni", Rw[b], P - Pw[b]) + npos[b])
+    b = order[:, k]; R0 += w4[:, k:k + 1] * (np.einsum("nji,nj->ni", Rw[b], P - Pw[b]) + npos_w[b])
 MV = P if BIND else R0          # vertex positions written to the mesh
 
 def write_bind(fo):   # SNPR v4/v5: per-bone bind transform (3x3 row-major rotation + position) in the modelled pose
-    for i in range(NB): fo.write(Rw[i].astype("<f4").tobytes()); fo.write(Pw[i].astype("<f4").tobytes())
+    for i in range(NBH): fo.write(Rw[i].astype("<f4").tobytes()); fo.write(Pw[i].astype("<f4").tobytes())
 def write_header(fo, ver):
-    fo.write(b"SNPR"); fo.write(struct.pack("<ii", ver, NB))
-    for i, nm in enumerate(names):
+    fo.write(b"SNPR"); fo.write(struct.pack("<ii", ver, NBH))
+    for i, nm in enumerate(names_e):
         e = nm.encode(); fo.write(struct.pack("<B", len(e))); fo.write(e)
-        fo.write(struct.pack("<i", int(parent[i]))); fo.write(struct.pack("<fff", *npos[i])); fo.write(struct.pack("<fff", *ntip[i]))
+        fo.write(struct.pack("<i", int(parent_e[i]))); fo.write(struct.pack("<fff", *npos_w[i])); fo.write(struct.pack("<fff", *ntip_w[i]))
 if "fc" in T.files:
     # ---------------------------------------------------------------- low-poly cat: flat faces, one colour per face
     # every face gets its own three vertices (same weights as the welded ones, so no cracks), Unity's

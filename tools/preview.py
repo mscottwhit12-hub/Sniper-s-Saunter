@@ -18,11 +18,16 @@ if "--poses" in sys.argv:
     nf, nb = struct.unpack_from("<ii", b, 0); arr = np.frombuffer(b, "<f4", nf * nb * 12, 8).reshape(nf, nb, 12)
     for f in range(nf): frames.append((arr[f, :, :9].reshape(nb, 3, 3).astype(float), arr[f, :, 9:].astype(float)))
     # cross-check Unity against the Python mirror of clip + physics
-    phys = Physics(walk, names, idx, parent, pos, tip); n_warm = int(round(T * FPS)); worst = 0
+    phys = Physics(walk, names, idx, parent, pos, tip); n_warm = int(round(T * FPS)); worst = 0; worst_h = -1.0; worst_r = 0
     for f in range(-n_warm, nf):
         L, offs = eval_clip(walk, names, idx, pos, (f / FPS) % T); L = phys.step(L, offs, 1 / FPS)
-        if f >= 0: worst = max(worst, float(np.abs(fk(parent, pos, L, offs)[1] - frames[f][1]).max()))
-    print("unity_vs_python_max_joint_diff_mm %.2f" % (worst * 1000))
+        if f < 0: continue
+        Rw, Pw = fk(parent, pos, L, offs); worst = max(worst, float(np.abs(Pw - frames[f][1][:len(names)]).max())); worst_r = max(worst_r, float(np.abs(Rw - frames[f][0][:len(names)]).max()))
+        if "bone_names" in mesh and len(mesh["bone_names"]) > len(names) and frames[f][0].shape[0] == len(mesh["bone_names"]):
+            Rh, _ = with_helpers(mesh["bone_names"], mesh["bone_parents"], Rw, Pw)
+            worst_h = max(worst_h, float(np.abs(Rh[len(names):] - frames[f][0][len(names):]).max()))
+    print("unity_vs_python_max_joint_diff_mm %.2f" % (worst * 1000)); print("unity_vs_python_rig_rot_diff %.4f" % worst_r)
+    if worst_h >= 0: print("unity_vs_python_helper_rot_diff %.4f" % worst_h)
 else:
     phys = Physics(walk, names, idx, parent, pos, tip)
     n_warm = int(T * FPS)

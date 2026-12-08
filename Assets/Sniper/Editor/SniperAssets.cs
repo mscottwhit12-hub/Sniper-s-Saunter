@@ -197,6 +197,17 @@ namespace Sniper.EditorTools
                     jl.joints[i] = new JointLimits.Joint { bone = q.bone, type = q.type, min = new Vector3(q.min[0], q.min[1], q.min[2]), max = new Vector3(q.max[0], q.max[1], q.max[2]) };
                 }
             }
+            // helper bones (hip / shoulder), if the mesh has them
+            var hn = new[] { "HipHelperL", "HipHelperR", "ShoulderHelperL", "ShoulderHelperR" };
+            var dn = new[] { "FemurL", "FemurR", "HumerusL", "HumerusR" };
+            var hs = new List<Transform>(); var ds = new List<Transform>();
+            var all = go.GetComponentsInChildren<Transform>(true);
+            for (int k = 0; k < hn.Length; k++)
+            {
+                var h = all.FirstOrDefault(t => t.name == hn[k]); var d = all.FirstOrDefault(t => t.name == dn[k]);
+                if (h != null && d != null) { hs.Add(h); ds.Add(d); }
+            }
+            if (hs.Count > 0) { var hb = go.AddComponent<HelperBones>(); hb.helpers = hs.ToArray(); hb.drivers = ds.ToArray(); }
             var anim = go.AddComponent<Animator>();
             anim.runtimeAnimatorController = ctrl;
             anim.applyRootMotion = false;
@@ -334,6 +345,7 @@ namespace Sniper.EditorTools
             try
             {
                 var phys = go.GetComponent<WalkPhysics>(); phys.Setup();
+                var helpers = go.GetComponent<HelperBones>();
                 var bones = go.GetComponentInChildren<SkinnedMeshRenderer>().bones;
                 float T = clip.length; int warm = Mathf.RoundToInt(T * fps), nf = Mathf.RoundToInt(cycles * T * fps);
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -346,6 +358,7 @@ namespace Sniper.EditorTools
                         float t = Mathf.Repeat(f / fps, T);
                         clip.SampleAnimation(go, t);
                         phys.Step(1f / fps);
+                        if (helpers != null) helpers.Apply();
                         if (f < 0) continue;
                         foreach (var b in bones)
                         {
