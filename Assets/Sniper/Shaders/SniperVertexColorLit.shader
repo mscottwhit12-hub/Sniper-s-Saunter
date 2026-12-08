@@ -1,5 +1,5 @@
 // URP shader: vertex-colour albedo, wrapped diffuse from the main light with soft shadows,
-// SH ambient, a soft rim (reads as fur against the sky) and optional spec. _Unlit for sky props.
+// SH ambient, a soft rim (reads as fur against the sky) and optional spec. _Unlit for sky props, _Flat for faceted bodies.
 Shader "Sniper/VertexColorLit"
 {
     Properties
@@ -8,6 +8,7 @@ Shader "Sniper/VertexColorLit"
         _Unlit ("Unlit", Float) = 0
         _Spec ("Specular", Float) = 0
         _Rim ("Rim", Float) = 0.12
+        _Flat ("Flat facets (normal from the triangle)", Float) = 0
     }
     SubShader
     {
@@ -27,7 +28,7 @@ Shader "Sniper/VertexColorLit"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _Tint; half _Unlit; half _Spec; half _Rim;
+                half4 _Tint; half _Unlit; half _Spec; half _Rim; half _Flat;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 color : COLOR; };
@@ -57,6 +58,13 @@ Shader "Sniper/VertexColorLit"
                 half3 albedo = i.color.rgb;
                 if (_Unlit > 0.5h) return half4(MixFog(albedo, i.fog), 1);
                 float3 n = normalize(i.normalWS);
+                if (_Flat > 0.5h)
+                {
+                    // low-poly look: light each triangle with its own plane normal. The mesh carries smooth normals so
+                    // the shadow pass's normal bias moves shared corners together (no light leaking between facets)
+                    float3 fn = normalize(cross(ddy(i.positionWS), ddx(i.positionWS)));
+                    n = dot(fn, n) < 0 ? -fn : fn;
+                }
                 Light L = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half ndl = dot(n, L.direction);
                 half wrap = saturate((ndl + 0.3h) / 1.3h);
@@ -85,7 +93,7 @@ Shader "Sniper/VertexColorLit"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _Tint; half _Unlit; half _Spec; half _Rim;
+                half4 _Tint; half _Unlit; half _Spec; half _Rim; half _Flat;
             CBUFFER_END
             float3 _LightDirection;
             float3 _LightPosition;
@@ -126,7 +134,7 @@ Shader "Sniper/VertexColorLit"
             #pragma fragment frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
-                half4 _Tint; half _Unlit; half _Spec; half _Rim;
+                half4 _Tint; half _Unlit; half _Spec; half _Rim; half _Flat;
             CBUFFER_END
             struct Attributes { float4 positionOS : POSITION; };
             struct Varyings { float4 positionCS : SV_POSITION; };

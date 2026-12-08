@@ -14,7 +14,7 @@ namespace Sniper
         public class Data
         {
             public string[] names; public int[] parents; public Vector3[] pos, tips;
-            public Mesh mesh; public bool textured;
+            public Mesh mesh; public bool textured, flat;
             public int IndexOf(string n) { for (int i = 0; i < names.Length; i++) if (names[i] == n) return i; return -1; }
             public string PathOf(int i)
             {
@@ -72,7 +72,19 @@ namespace Sniper
                     m.normals = n; m.uv = uv; m.RecalculateTangents();
                     d.textured = true;
                 }
-                else m.RecalculateNormals();   // low-poly body: one vertex set per face -> flat facets
+                else
+                {
+                    m.RecalculateNormals();
+                    // faceted body (every face has its own corners): store smooth normals (averaged over corners at the
+                    // same spot) so shadows have no cracks; the shader's _Flat lights each face with its plane normal
+                    if (ver >= 4 && ni == nv)
+                    {
+                        var n = m.normals; var sum = new System.Collections.Generic.Dictionary<Vector3, Vector3>();
+                        for (int i = 0; i < nv; i++) { sum.TryGetValue(v[i], out var a); sum[v[i]] = a + n[i]; }
+                        for (int i = 0; i < nv; i++) n[i] = sum[v[i]].normalized;
+                        m.normals = n; d.flat = true;
+                    }
+                }
                 var bind = new Matrix4x4[nb];
                 if (ver >= 4)
                 {

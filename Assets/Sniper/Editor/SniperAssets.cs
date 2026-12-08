@@ -153,6 +153,7 @@ namespace Sniper.EditorTools
                 if (skin.HasProperty("_Spec")) skin.SetFloat("_Spec", 0.05f);
             }
             else skin.shader = Shader.Find("Sniper/VertexColorLit");
+            if (skin.HasProperty("_Flat")) skin.SetFloat("_Flat", rig.flat ? 1f : 0f);
             if (skin.HasProperty("_Rim")) skin.SetFloat("_Rim", 0.18f);
             EditorUtility.SetDirty(skin);
             EnsureMat(WorldMatPath, "Sniper/VertexColorLit", Color.white);
