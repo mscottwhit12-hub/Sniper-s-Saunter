@@ -68,12 +68,15 @@ Shader "Sniper/VertexColorLit"
                 Light L = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half ndl = dot(n, L.direction);
                 half wrap = saturate((ndl + 0.3h) / 1.3h);
-                half3 direct = L.color * wrap * L.shadowAttenuation * L.distanceAttenuation;
+                // the body's own shadow only counts on faces turned toward the light: past the terminator the wrapped
+                // diffuse already fades them out, and the shadow map there (grazing, self-shadowed) gives jagged dark patches
+                half sh = lerp(1.0h, L.shadowAttenuation, saturate(ndl * 5.0h));
+                half3 direct = L.color * wrap * sh * L.distanceAttenuation;
                 half3 ambient = SampleSH(n);
                 float3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
-                half rim = pow(1.0h - saturate(dot(n, v)), 3.0h) * _Rim * (0.4h + 0.6h * L.shadowAttenuation);
+                half rim = pow(1.0h - saturate(dot(n, v)), 3.0h) * _Rim * (0.4h + 0.6h * sh);
                 half3 hv = normalize(L.direction + v);
-                half spec = pow(saturate(dot(n, hv)), 40.0h) * _Spec * L.shadowAttenuation;
+                half spec = pow(saturate(dot(n, hv)), 40.0h) * _Spec * sh;
                 half3 c = albedo * (direct + ambient) + (rim + spec) * L.color;
                 return half4(MixFog(c, i.fog), 1);
             }
