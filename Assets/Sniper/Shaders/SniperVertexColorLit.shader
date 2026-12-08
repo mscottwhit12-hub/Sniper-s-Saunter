@@ -68,9 +68,10 @@ Shader "Sniper/VertexColorLit"
                 Light L = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
                 half ndl = dot(n, L.direction);
                 half wrap = saturate((ndl + 0.3h) / 1.3h);
-                // the body's own shadow only counts on faces turned toward the light: past the terminator the wrapped
-                // diffuse already fades them out, and the shadow map there (grazing, self-shadowed) gives jagged dark patches
-                half sh = lerp(1.0h, L.shadowAttenuation, saturate(ndl * 5.0h));
+                // shadows only count on faces turned well toward the light: on grazing faces (the cat's flank under a high
+                // sun) the body's own bulges throw long hard-edged shadows that read as dark stains, and the wrapped
+                // diffuse already darkens those faces smoothly. The ground (ndl ~.67) keeps its full shadows.
+                half sh = lerp(1.0h, L.shadowAttenuation, smoothstep(0.25h, 0.55h, ndl));
                 half3 direct = L.color * wrap * sh * L.distanceAttenuation;
                 half3 ambient = SampleSH(n);
                 float3 v = normalize(GetWorldSpaceViewDir(i.positionWS));
