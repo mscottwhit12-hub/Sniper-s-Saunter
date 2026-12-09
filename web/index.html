@@ -43,6 +43,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .jl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
 .jl button{min-height:26px;padding:0 4px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jl button.zero{opacity:.45}
+.jl button.posed::after{content:" •";color:var(--acc)}
 .ramp{height:10px;border-radius:3px;border:1px solid var(--line);background:linear-gradient(90deg,#00146f,#008dff,#1ad933,#ffd900,#f21a0d)}
 .ramp+.row{justify-content:space-between;font-size:11px;color:var(--mute)}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:5px 8px;font-size:12px;color:var(--mute);align-items:center}
@@ -114,16 +115,25 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Selected joints</h2>
     <div class="kv" id="wSel">Click a joint dot, a joint below, or the mesh.</div>
     <div class="row" style="margin-top:8px"><button id="wMir">Mirror L/R</button><button id="wClear">Clear</button></div>
+    <h2>Pose</h2>
+    <div class="kv" id="pJoint">Select a joint to bend it.</div>
+    <div id="pSliders">
+    <label for="pX">X, pitch <span id="pXv"></span></label><input id="pX" type="range" step="0.5">
+    <label for="pY">Y, yaw <span id="pYv"></span></label><input id="pY" type="range" step="0.5">
+    <label for="pZ">Z, roll <span id="pZv"></span></label><input id="pZ" type="range" step="0.5">
+    </div>
+    <div class="row" style="margin-top:8px"><button id="pReset">Reset joint</button><button id="pResetAll">Reset pose</button></div>
+    <p class="note">Bends the last selected joint within its range of motion from the skeleton (degrees from rest, about the body's axes). Mirror L/R poses the other side to match. Playing a clip hides the pose; Rest pose brings it back.</p>
     <h2>Flex</h2>
     <div class="seg seg3"><button data-ax="bend" class="on">Bend</button><button data-ax="side">Side</button><button data-ax="twist">Twist</button></div>
     <div class="row" style="margin-top:6px"><button id="wFlex">Flex selected</button></div>
-    <p class="note">Rocks the selected joints back and forth from the rest pose so you can see what their weights move. Picking a clip stops it.</p>
+    <p class="note">Rocks the selected joints back and forth from the current pose so you can see what their weights move. Picking a clip stops it.</p>
     <h2>Vertex under cursor</h2>
     <div class="kv" id="wHover">Hover the mesh.</div>
     <h2>Joints</h2>
     <div id="wJoints"></div>
     <h2>Keys</h2>
-    <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span></div>
+    <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint (the last one picked is the one the Pose sliders bend)</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span></div>
     <p class="note">View only. These are the weights in the rig the Animate tab uses; nothing here changes them.</p>
     </div>
     <div id="refPanel">
@@ -908,7 +918,14 @@ function buildWeights(m) {
   const hv = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)),
     new THREE.PointsMaterial({size: 9, sizeAttenuation: false, color: 0xffffff, depthTest: false}));
   hv.renderOrder = 11; hv.visible = false; hv.frustumCulled = false; scene.add(hv);
-  const W = {m, bones, names, parts, mat, count, dots, hv, sel: [], cols: false, mirror: false, flex: false, ax: 'bend', ph: 0, hoverJ: -1};
+  // rest frames for posing: bone world = D * restWorld, with D(bone) = D(parent) * L(bone) (same scheme as the clips)
+  m.rest(); m.group.updateMatrixWorld(true);
+  const pIdx = bones.map(b => bones.indexOf(b.parent)), order = [], seen = new Set();
+  const visit = j => { if (seen.has(j)) return; if (pIdx[j] >= 0) visit(pIdx[j]); seen.add(j); order.push(j); }; bones.forEach((b, j) => visit(j));
+  const restW = bones.map(b => b.getWorldQuaternion(new THREE.Quaternion())), parentW = bones.map(b => b.parent.getWorldQuaternion(new THREE.Quaternion()));
+  const W = {m, bones, names, parts, mat, count, dots, hv, sel: [], cols: false, mirror: false, flex: false, ax: 'bend', ph: 0, hoverJ: -1,
+    pIdx, order, restW, parentW, D: bones.map(() => new THREE.Quaternion()), pose: {}, lim: {}};
+  fetch('joints.json').then(r => r.json()).then(j => { W.lim = j.joints; weightsUI(); }).catch(() => {});
   // joint list
   $('wJoints').innerHTML = W_GROUPS.map(([label, re]) => '<div class="jg">' + label + '</div><div class="jl">' +
     names.map((n, i) => re.test(n) ? '<button data-j="' + i + '" class="' + (count[i] ? '' : 'zero') + '" title="' + n + ' · ' + count[i] + ' vertices">' + n + '</button>' : '').join('') + '</div>').join('');
@@ -918,10 +935,10 @@ function buildWeights(m) {
 function mirrorName(n) { return /_L$/.test(n) ? n.replace(/_L$/, '_R') : /_R$/.test(n) ? n.replace(/_R$/, '_L') : null; }
 function pickJoint(j, add) {
   const js = [j]; if (W.mirror) { const mn = mirrorName(W.names[j]); if (mn) js.push(W.names.indexOf(mn)); }
+  W.active = j;
   if (!add) W.sel = js.slice();
   else if (W.sel.includes(j)) W.sel = W.sel.filter(x => !js.includes(x));
   else js.forEach(x => { if (!W.sel.includes(x)) W.sel.push(x); });
-  if (W.flex) restPose();
   recolor(); weightsUI();
 }
 function recolor() {
@@ -952,8 +969,39 @@ function weightsUI() {
     for (let i = 0; i < P.n; i++) for (let k = 0; k < 4; k++) if (gc(sw, i, k) > 1e-4 && W.sel.includes(P.map[gc(si, i, k)])) { touched++; break; } }
   $('wSel').innerHTML = W.sel.length ? W.sel.map((j, k) => (W.cols ? '<span style="color:#' + W_PAL[k % 8].clone().convertLinearToSRGB().getHexString() + '">■</span> ' : '') + W.names[j]).join('\n') + '\n' + touched + ' vertices weighted' : 'Click a joint dot, a joint below, or the mesh.';
   for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('on', W.sel.includes(+b.dataset.j));
+  poseUI(); markPosed();
 }
-function restPose() { W.m.rest(); W.ph = 0; }
+function restPose() { W.ph = 0; }
+const pe = new THREE.Euler(0, 0, 0, 'YXZ'), pq = new THREE.Quaternion(), pq2 = new THREE.Quaternion();
+function applyPose() {   // manual pose: Unity Euler (x, y, z) per joint; the x mirror into the viewer frame flips y and z
+  W.m.rest();
+  for (const j of W.order) {
+    const e = W.pose[W.names[j]], p = W.pIdx[j], D = W.D[j];
+    if (p >= 0) D.copy(W.D[p]); else D.identity();
+    if (e) D.multiply(pq.setFromEuler(pe.set(e[0] * Math.PI / 180, -e[1] * Math.PI / 180, -e[2] * Math.PI / 180, 'YXZ')));
+    if (p >= 0) pq2.copy(W.D[p]).multiply(W.restW[p]); else pq2.copy(W.parentW[j]);
+    W.bones[j].quaternion.copy(pq2.invert()).multiply(pq.copy(D).multiply(W.restW[j]));
+  }
+}
+function activeJoint() { return W.sel.includes(W.active) ? W.active : W.sel.length ? W.sel[W.sel.length - 1] : -1; }
+function poseUI() {
+  const j = activeJoint(), n = j >= 0 ? W.names[j] : null, L = n && W.lim[n], e = (n && W.pose[n]) || [0, 0, 0];
+  $('pJoint').textContent = !n ? 'Select a joint to bend it.' : !L ? n + ': no range of motion in the skeleton.' : n + ' · ' + L.type + ' joint';
+  ['pX', 'pY', 'pZ'].forEach((id, a) => { const el = $(id), lo = L ? L.min[a] : 0, hi = L ? L.max[a] : 0, fixed = !L || lo === hi;
+    el.min = lo; el.max = hi; el.value = e[a]; el.disabled = fixed;
+    $(id + 'v').textContent = fixed ? '(locked)' : '(' + (+e[a]).toFixed(1) + '°, ' + lo + ' to ' + hi + ')'; });
+  $('pReset').disabled = !n || !W.pose[n]; $('pResetAll').disabled = !Object.keys(W.pose).length;
+}
+function setPose(n, e) { if (e.every(v => v === 0)) delete W.pose[n]; else W.pose[n] = e; }
+['pX', 'pY', 'pZ'].forEach((id, a) => $(id).oninput = () => {
+  const j = activeJoint(); if (j < 0) return; const n = W.names[j], e = (W.pose[n] || [0, 0, 0]).slice(); e[a] = +$(id).value; setPose(n, e);
+  const mn = W.mirror && mirrorName(n); if (mn && W.lim[mn]) setPose(mn, [e[0], -e[1], -e[2]]);
+  if (clip) { $('clip').value = -1; pickClip(); }
+  poseUI(); markPosed();
+});
+function markPosed() { for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('posed', !!W.pose[W.names[+b.dataset.j]]); }
+$('pReset').onclick = () => { const j = activeJoint(); if (j < 0) return; const n = W.names[j]; delete W.pose[n]; const mn = W.mirror && mirrorName(n); if (mn) delete W.pose[mn]; poseUI(); markPosed(); };
+$('pResetAll').onclick = () => { W.pose = {}; poseUI(); markPosed(); };
 function weightsOn() {
   if (E) E.group.visible = false;
   if (+$('model').value !== 0) { $('model').value = 0; pickModel(); }
@@ -969,15 +1017,17 @@ function weightsOn() {
 function weightsOff() {
   if (!W) return;
   if (W.flex) { W.flex = false; restPose(); }
+  if (!clip) W.m.rest();
   for (const P of W.parts) { P.p.material = P.anim; if (P.paint) P.g.setAttribute('color', P.paint); else P.g.deleteAttribute('color'); }
   W.dots.visible = W.hv.visible = false;
 }
 const wv2 = new THREE.Vector3(), wq = new THREE.Quaternion(), wax = new THREE.Vector3();
 function weightsTick(dt) {
   const pa = W.dots.geometry.attributes.position;
+  if (!clip) applyPose();
   if (W.flex && W.sel.length && !clip) {
     W.ph += dt; const ang = Math.sin(W.ph * 2.6) * .5;
-    W.m.rest(); W.m.group.updateMatrixWorld(true);
+    W.m.group.updateMatrixWorld(true);
     const order = W.sel.slice().sort((a, b) => a - b);   // skeleton order: parents first
     for (const j of order) {
       const b = W.bones[j];
