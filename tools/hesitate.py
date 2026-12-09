@@ -23,7 +23,7 @@ from sniperlib import *
 
 sk, names, idx, parent, pos, tip = load_skeleton(); sl.PARENT_CACHE = parent
 NB = len(names)
-VIDEO_T, CLIP_T, FPS = 15.23, 15.0, 10
+VIDEO_T, CLIP_T, FPS = 15.23, 15.0, 20
 HEAD_DP = 12.0 if sl.CAT == "lowpoly" else 0.0   # the low-poly head model reads as nose-up at the same head angle
 # the Poly cat has long paws and a long neck: the same crouch would fold its elbows flat, so it crouches 60 % as deep
 CROUCH_K = float(os.environ.get("CROUCH_K", .6 if sl.CAT == "poly" else 1.0))
@@ -58,42 +58,88 @@ TAILS = {
     "low":    [30, -2, -6, -6, -3, 0, 3, 6, 10, 14, 16, 16, 14, 12], # back and down, tip curving up
     "lift":   [28, 4, 1, 0, 0, 2, 4, 8, 11, 14, 16, 16, 14, 12],
 }
-P_PEER = dict(pelY=0.000, pelZ=0.012, pelP=8, shY=.76, nk=9, hP=70, hY=0, hk=0, reach=0, ear=8, scap=0.0, shZ=-.020)
-P_BACK = dict(pelY=-.070, pelZ=-.030, pelP=-10, shY=.80, nk=10, hP=60, hY=0, hk=12, reach=0, ear=6, scap=0.0, shZ=-.045)
-P_TALL = dict(pelY=-.068, pelZ=0.0, pelP=-30, shY=1.0, nk=-19, hP=-2, hY=0, hk=0, reach=0, ear=0, scap=.016, shZ=0.004)
-P_DIP = dict(pelY=-.068, pelZ=0.060, pelP=-18, shY=.80, nk=8, hP=56, hY=0, hk=10, reach=0, ear=8, scap=0.0, shZ=-.012)
-P_LEAN = dict(pelY=-.062, pelZ=0.065, pelP=-20, shY=.95, nk=-14, hP=6, hY=0, hk=6, reach=0, ear=6, scap=0.0, shZ=0.012)
+Z0 = dict(hR=0, eY=0, flick=0, pLy=0, pRy=0)   # micro channels: head roll, ear swivel, tail-tip flick, front paw lifts
+P_PEER = dict(pelY=0.000, pelZ=0.012, pelP=8, shY=.76, nk=6, hP=70, hY=0, hk=0, reach=0, ear=8, scap=0.0, shZ=-.020, pLz=0, pRz=0, **Z0)
+P_BACK = dict(pelY=-.070, pelZ=-.030, pelP=-10, shY=.80, nk=10, hP=60, hY=0, hk=12, reach=0, ear=6, scap=0.0, shZ=-.045, pLz=-.012, pRz=-.012, **Z0)
+P_TALL = dict(pelY=-.068, pelZ=0.0, pelP=-30, shY=1.0, nk=-19, hP=-2, hY=0, hk=0, reach=0, ear=0, scap=.016, shZ=0.004, pLz=-.012, pRz=-.012, **Z0)
+P_DIP = dict(pelY=-.068, pelZ=0.060, pelP=-18, shY=.80, nk=8, hP=56, hY=0, hk=10, reach=0, ear=8, scap=0.0, shZ=-.012, pLz=-.012, pRz=-.012, **Z0)
+P_LEAN = dict(pelY=-.064, pelZ=0.035, pelP=-27, shY=1.0, nk=-14, hP=6, hY=0, hk=4, reach=0, ear=6, scap=.014, shZ=0.004, pLz=-.012, pRz=-.012, **Z0)
 def P(base, **kw): d = dict(base); d.update(kw); return d
-KEYS = [  # (video time, params, tail shape)
+# micro-movement pass (video read at 8 fps): a cat's head moves in quick shifts between still holds, so most keys
+# carry a 4th value, the move time (s) into the key; before it the previous pose holds. hY - = toward the camera (the
+# cat's left side faces it). pLz / pRz: front paw fore-aft (m, + = toward the edge); pLy / pRy: paw lift (m).
+KEYS = [  # (video time, params, tail shape[, move time])
     (0.00, P(P_PEER), "hook"),
-    (0.60, P(P_PEER, hP=62, nk=12, hY=-4), "hook"),
-    (1.00, P(P_PEER, hP=60, hY=3), "hook"),
-    (1.55, P(P_PEER, hP=64, nk=13, reach=1.0), "hook"),        # paw stretches down over the edge
-    (1.85, P(P_PEER, hP=62, nk=13, reach=1.0, shY=.63), "hook"),
-    (2.35, P(P_PEER, hP=60, reach=0.0), "hook"),
-    (2.65, P(P_PEER, hP=56), "raised"),
-    (3.20, P(P_BACK), "raised"),
-    (3.75, P(P_BACK, hP=48, nk=8), "raised"),
-    (4.10, P(P_BACK, shY=.72, hP=36, nk=4), "raised"),
-    (4.75, P(P_TALL, hP=8, nk=-6), "low"),
-    (5.60, P(P_TALL), "low"),
-    (6.40, P(P_TALL, hY=-10, hP=2), "low"),
-    (7.30, P(P_TALL, hY=-12, hP=4), "low"),
-    (8.10, P(P_TALL, hY=4, hP=6), "low"),
-    (9.20, P(P_TALL, hY=6, hP=2), "low"),
-    (10.20, P(P_TALL, hY=-6, hP=6), "low"),
-    (11.40, P(P_TALL, hY=0, hP=10), "low"),
-    (11.85, P(P_DIP), "low"),
-    (12.25, P(P_TALL, hP=6), "low"),
-    (13.50, P(P_TALL, hP=8, hY=-3), "low"),
-    (14.20, P(P_LEAN, hP=24, nk=3), "lift"),
-    (15.23, P(P_LEAN), "lift"),
+    (0.30, P(P_PEER, hP=67, nk=11, hY=-3), "hook", .18),                         # small bob down
+    (0.55, P(P_PEER, hP=63, nk=11, hY=3, hR=-4), "hook", .18),                    # shift right, tilt
+    (0.68, P(P_PEER, hP=62, nk=12, hY=-2, hR=-2, pLy=.012, pLz=.004), "hook", .12),  # left paw shuffles up to the edge
+    (0.82, P(P_PEER, hP=60, nk=13, hY=-5, hR=3, pLz=.008), "hook", .14),          # peers lowest over the edge
+    (1.10, P(P_PEER, hP=62, nk=13, hY=2, pLz=.008), "hook", .18),
+    (1.32, P(P_PEER, hP=64, nk=13, hY=0, pLz=.008, reach=.3, ear=12), "hook", .2),
+    (1.60, P(P_PEER, hP=66, nk=14, hR=-5, pLz=.008, reach=1.0, ear=12), "hook", .28),  # paw down over the edge, eyes on it
+    (1.88, P(P_PEER, hP=64, nk=14, hR=-6, pLz=.008, reach=1.0, shY=.63, ear=12), "hook"),
+    (2.12, P(P_PEER, hP=60, nk=12, hR=-2, pLz=.008, reach=.2), "hook", .24),      # paw comes back
+    (2.35, P(P_PEER, hP=52, nk=11), "hook", .2),                                 # head lifts a touch
+    (2.62, P(P_PEER, hP=54, shZ=-.030, flick=10), "raised", .25),
+    (2.76, P(P_PEER, hP=56, shZ=-.034, pLy=.016, pLz=-.004), "raised", .14),      # front paws step back from the edge
+    (2.90, P(P_PEER, hP=58, shZ=-.038, pLz=-.012, pelY=-.030, pelZ=-.010, hk=6), "raised", .14),
+    (3.04, P(P_BACK, hP=50, nk=9, hY=-12, pLz=-.012, pRz=-.004, pRy=.016, eY=10), "raised", .14),
+    (3.18, P(P_BACK, hP=40, nk=8, hY=-20, hR=4, eY=12), "raised", .14),           # head turns toward the camera
+    (3.42, P(P_BACK, hP=50, hY=-8), "raised", .18),
+    (3.62, P(P_BACK, hP=48, nk=8, hY=0), "raised", .16),                          # back to the edge
+    (3.80, P(P_BACK, shY=.80, hP=14, nk=-2, hY=-10, flick=-12), "raised", .2),    # head pops up, tail-tip flick
+    (4.12, P(P_TALL, shY=.90, pelP=-20, hP=12, nk=-10, hY=-4, hk=6), "low", .3),
+    (4.45, P(P_TALL, hP=4, nk=-14), "low", .3),                                 # rises tall
+    (4.80, P(P_TALL, hP=-2), "low", .25),
+    (5.05, P(P_TALL, hP=-4, flick=-10), "low", .2),
+    (5.28, P(P_TALL, hP=-12, hY=-4), "low", .18),                                # looks up
+    (5.55, P(P_TALL, hP=4, flick=8), "low", .18),
+    (6.00, P(P_TALL, hP=-6, hY=-3), "low", .2),
+    (6.30, P(P_TALL, hP=8, hY=-8, hR=3), "low", .2),
+    (6.80, P(P_TALL, hP=14, hY=-10, hR=4), "low", .25),                          # looks down past the edge
+    (7.05, P(P_TALL, hP=16, hY=-12, hR=4, flick=6), "low", .18),
+    (7.30, P(P_TALL, hP=-2, hY=-6), "low", .16),
+    (7.55, P(P_TALL, hP=8, hY=-2), "low", .18),
+    (7.80, P(P_TALL, hP=2), "low", .18),
+    (8.05, P(P_TALL, hP=2, hY=-12, eY=10, flick=-14), "low", .16),               # glance at the camera, tail extends
+    (8.30, P(P_TALL, hP=-10, hY=-4), "low", .16),
+    (8.55, P(P_TALL, hP=6), "low", .16),
+    (8.80, P(P_TALL, hP=-8, hY=2), "low", .16),
+    (9.05, P(P_TALL, hP=8, hY=-3, flick=14), "low", .16),                        # tail tip hooks up
+    (9.30, P(P_TALL, hP=0), "low", .16),
+    (9.55, P(P_TALL, hP=-8, hR=-3, flick=-6), "low", .16),
+    (9.80, P(P_TALL, hP=8), "low", .16),
+    (10.05, P(P_TALL, hP=2), "low", .16),
+    (10.30, P(P_TALL, hP=-8, hY=4, flick=8), "low", .16),
+    (10.55, P(P_TALL, hP=8), "low", .16),
+    (10.80, P(P_TALL, hP=2), "low", .16),
+    (11.05, P(P_TALL, hP=2, hY=-12, eY=8), "low", .16),
+    (11.30, P(P_TALL, hP=4), "low", .16),
+    (11.52, P(P_TALL, hP=26, nk=-8), "low", .2),                                 # quick dip and peek
+    (11.80, P(P_DIP), "low", .28),
+    (12.00, P(P_DIP, hP=52, hY=-4), "low", .15),
+    (12.30, P(P_TALL, hP=8), "low", .3),
+    (12.55, P(P_TALL, hP=2, hY=-10, eY=8), "low", .18),
+    (12.80, P(P_TALL, hP=12, hY=-4, flick=10), "low", .18),
+    (13.05, P(P_TALL, hP=2), "low", .18),
+    (13.30, P(P_TALL, hP=12, hY=-3, flick=-8), "low", .18),
+    (13.55, P(P_TALL, hP=20, nk=-14), "low", .2),
+    (13.85, P(P_LEAN, hP=30, nk=-10), "lift", .3),                               # leans out, eyes on the floor
+    (14.05, P(P_LEAN, hP=36, nk=-8, pLy=.016, pLz=-.004), "lift", .15),          # front paws shuffle up to the edge
+    (14.20, P(P_LEAN, hP=36, nk=-8, pLz=.004), "lift", .15),
+    (14.36, P(P_LEAN, hP=42, nk=-6, hR=-3, pLz=.004, pRy=.016, pRz=-.004), "lift", .15),  # neck furthest out
+    (14.52, P(P_LEAN, hP=40, nk=-6, pLz=.004, pRz=.004), "lift", .15),
+    (14.72, P(P_LEAN, hP=28, hY=-4, nk=-9, pLz=.004, pRz=.004), "lift", .18),    # small lift of the head
+    (15.00, P(P_LEAN, hP=14, nk=-14, pLz=.004, pRz=.004), "lift", .25),
+    (15.23, P(P_LEAN, hP=14, nk=-14, pLz=.004, pRz=.004), "lift"),
 ]
 def ease(s): return s * s * (3 - 2 * s)
 def params_at(t):
-    for (t0, p0, s0), (t1, p1, s1) in zip(KEYS, KEYS[1:]):
+    for (t0, p0, s0, *_), k1 in zip(KEYS, KEYS[1:]):
+        t1, p1, s1 = k1[:3]
         if t <= t1:
-            s = ease(min(max((t - t0) / (t1 - t0), 0), 1))
+            d = k1[3] if len(k1) > 3 else t1 - t0; d = min(d, t1 - t0)
+            s = ease(min(max((t - (t1 - d)) / d, 0), 1))
             p = {k: p0[k] + (p1[k] - p0[k]) * s for k in p0}
             p["tail"] = np.array(TAILS[s0]) * (1 - s) + np.array(TAILS[s1]) * s
             return p
@@ -155,21 +201,29 @@ def pose(t, p):
     solve_spine()
     # neck and head; a long-necked cat would push its chin into the box when peering down, so the neck lifts
     # (less pitch per joint) until the chin and nose clear the box top by 1.5 cm
-    nk = p["nk"]
-    for _ in range(40):
+    # the box edge counts as rounded (the clearance ramps off past it) and nk is found by bisection, so the neck
+    # moves smoothly as the head crosses the edge instead of popping
+    def head_viol(nk):
         for n in NECK: L[idx[n]] = euler_to_R([nk, 0, 0])
         Rw, Pw = fk(parent, pos, L, off)
-        L[idx["Head"]] = Rw[idx["Neck1"]].T @ euler_to_R([p["hP"] + HEAD_DP, p["hY"], 0])
+        L[idx["Head"]] = Rw[idx["Neck1"]].T @ euler_to_R([p["hP"] + HEAD_DP, p["hY"], p["hR"]])
         Rw, Pw = fk(parent, pos, L, off)
         low = [Pw[idx[b]] + Rw[idx[b]] @ (tip[idx[b]] - pos[idx[b]]) for b in ("Head", "Jaw")]
-        over_box = [q[1] for q in low if q[2] < EDGE_Z + .01]
-        if not over_box or min(over_box) >= .015: break
-        nk -= 1.0
-    for s in "LR": L[idx["Ear1" + s]] = euler_to_R([p["ear"], side_sign(s) * -4, 0])
-    for i, n in enumerate(TAIL): L[idx[n]] = Rx(deg(p["tail"][i]))
+        return max(.015 - 1.2 * max(q[2] - EDGE_Z, 0) - q[1] for q in low)
+    nk = p["nk"]
+    if head_viol(nk) > 0:
+        lo_, hi_ = nk - 40, nk
+        for _ in range(30):
+            mid = .5 * (lo_ + hi_)
+            if head_viol(mid) > 0: hi_ = mid
+            else: lo_ = mid
+        head_viol(lo_)
+    for s in "LR": L[idx["Ear1" + s]] = euler_to_R([p["ear"], side_sign(s) * (-4 - p["eY"]), 0])
+    FLK = [0] * 9 + [.4, .7, 1, 1, .8]     # the flick lives in the last five tail joints
+    for i, n in enumerate(TAIL): L[idx[n]] = Rx(deg(p["tail"][i] + p["flick"] * FLK[i]))
     # legs
     for s in "LR":
-        paw = FRONT[s].copy(); ha = -6.0; curl = 0.0
+        paw = FRONT[s] + np.array([0, p["p%sy" % s], p["p%sz" % s]]); ha = -6.0 + 900 * p["p%sy" % s]; curl = 0.0
         if s == "L" and p["reach"] > 1e-3:
             r = p["reach"]
             paw = paw + np.array([0, 0.030 * math.sin(math.pi * r) - 0.035 * r, 0.050 * r])   # lift, forward over the edge, down past it
