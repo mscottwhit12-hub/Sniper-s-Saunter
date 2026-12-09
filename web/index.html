@@ -101,6 +101,12 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Edits</h2>
     <div class="kv" id="editInfo">No edits.</div>
     <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
+    <h2>Project</h2>
+    <div class="row"><button id="bSave">Save project</button><button id="bOpen">Open project</button><button id="bPaste">Paste project</button></div>
+    <input type="file" id="projFile" accept=".sniper,.json,application/json" hidden>
+    <div id="pastePanel" hidden><textarea id="projIn" aria-label="Paste a project file" placeholder="Paste the contents of a .sniper project file here"></textarea>
+    <div class="row" style="margin-top:6px"><button id="bLoadPaste">Load pasted project</button><button id="bCancelPaste">Cancel</button></div></div>
+    <p class="note" id="projNote">A .sniper project file holds the base mesh, every edit (undo steps included), the view, the reference sliders and the Weights tab's selection and pose, so you can pick up exactly where you left off.</p>
     <h2>Export</h2>
     <div class="row"><button id="bObj">Download OBJ</button><button id="bJson">Download mesh JSON</button></div>
     <p class="note" id="dlNote"></p>
@@ -396,8 +402,9 @@ function m2v(x, y, z, o) { return o.set(-z / 100, y / 100, x / 100); }
 function v2m(o) { return [o.z * 100, o.y * 100, -o.x * 100]; }
 const GROUP_RANK = n => ['ring', 'leg', 'cap', 'socket', 'sole'].indexOf(n.split(':')[0]);
 let ED = null;
-function loadMeshData() {
-  return fetch('mesh.json').then(r => r.json()).then(d => {
+function loadMeshData() { return fetch('mesh.json').then(r => r.json()).then(prepMesh); }
+function prepMesh(d) {
+  {
     const nV = d.V.length, ids = new Array(nV).fill(null);
     d.groups = d.groups || {}; d.frame = d.frame || 'cm; x toward nose, y up, z lateral (+z = right)';
     Object.keys(d.groups).sort((a, b) => GROUP_RANK(a) - GROUP_RANK(b)).forEach(g => d.groups[g].forEach((v, k) => { if (!ids[v]) ids[v] = g + '#' + k; }));
@@ -407,7 +414,7 @@ function loadMeshData() {
     const mirror = d.V.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
     const pal = {}; for (const k in (d.palette || {})) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
     return {d, ids, mirror, pal, FC: d.F.map((f, i) => d.face_colors ? d.face_colors[i] : 'orange')};
-  });
+  }
 }
 // ---- topology state, rebuilt from the base by replaying the op log
 function freshState(B) {
@@ -852,6 +859,59 @@ function rcClick(p) {
   overlay(); meshUI();
 }
 // ---- export: the edited mesh as OBJ or JSON, for another model to use (the animator keeps the model build)
+// ---- project file (.sniper): everything needed to resume. Ops replay on the embedded base mesh, so a project
+// still opens after the editor's default mesh changes.
+const PROJ_FORMAT = 'sniper-viewer-project';
+function projectObj() {
+  const base = Object.assign({}, ED.B.d), tab = weightMode ? 'weight' : meshMode ? 'mesh' : 'anim';
+  return {format: PROJ_FORMAT, version: 1, saved_at: new Date().toISOString(), base_build: base.build_id || null,
+    note: 'Sniper Viewer project. Open it with Mesh edit > Open project (or Paste project). base_mesh is the mesh the edits start from; ops are the edit log, replayed in order; undo_groups split it into undo steps.',
+    base_mesh: base, ops: exportObj().ops, undo_groups: ED.groups.slice(),
+    editor: {mirror: ED.mirrorOn, solid, brush_radius: +$('brR').value, brush_intensity: +$('brI').value},
+    view: {tab, mode, persp: persp.position.toArray(), target: ctl.target.toArray(), ortho: ortho.position.toArray(), ortho_target: octl.target.toArray(), zoom: ortho.zoom},
+    reference: {show: showRef, opacity: +$('rOp').value, size: +$('rSz').value, x: +$('rX').value, y: +$('rY').value},
+    weights: W ? {sel: W.sel.map(j => W.names[j]), active: W.active >= 0 && W.names[W.active] || null, pose: W.pose, colours: W.cols, mirror: W.mirror, flex_axis: W.ax} : PENDW};
+}
+let PENDW = null;   // Weights state from an opened project, applied when the Weights tab first builds
+function applyWeightsState(w) {
+  if (!w || !W) return;
+  const ix = n => W.names.indexOf(n);
+  W.sel = (w.sel || []).map(ix).filter(j => j >= 0); W.active = w.active ? ix(w.active) : -1;
+  W.pose = {}; for (const n in (w.pose || {})) if (ix(n) >= 0) W.pose[n] = w.pose[n].slice(0, 3);
+  W.cols = !!w.colours; W.mirror = !!w.mirror; W.ax = w.flex_axis || 'bend'; recolor(); weightsUI();
+}
+function openProject(text) {
+  let P; try { P = JSON.parse(text); } catch (e) { return 'That isn\'t a project file (not valid JSON).'; }
+  if (!P || P.format !== PROJ_FORMAT || !P.base_mesh || !Array.isArray(P.ops)) return 'That isn\'t a Sniper Viewer project file.';
+  let B; try { B = prepMesh(JSON.parse(JSON.stringify(P.base_mesh))); } catch (e) { return 'The project\'s mesh could not be read.'; }
+  if (BR) setBrush(false); K = null; RC = null; HOV = HOVD = null;
+  if (E) { scene.remove(E.group); }
+  ED = {B, ops: P.ops, groups: Array.isArray(P.undo_groups) && P.undo_groups.reduce((a, b) => a + b, 0) === P.ops.length ? P.undo_groups.slice() : P.ops.map(() => 1),
+    sel: null, extra: [], mirrorOn: P.editor ? P.editor.mirror !== false : true};
+  E = buildEditor();
+  const ok = replay(); refresh();
+  if (P.editor) { solid = P.editor.solid !== false; if (P.editor.brush_radius) $('brR').value = P.editor.brush_radius; if (P.editor.brush_intensity) $('brI').value = P.editor.brush_intensity; brushUI(); }
+  const R = P.reference; if (R) { showRef = R.show !== false; $('bRef').classList.toggle('on', showRef); $('rOp').value = R.opacity; $('rSz').value = R.size; $('rX').value = R.x; $('rY').value = R.y; }
+  if (P.weights) { PENDW = P.weights; applyWeightsState(P.weights); }
+  const V = P.view || {}, tab = V.tab || 'mesh';
+  setTab(tab);
+  Promise.resolve(tab === 'weight' ? cache.rig : null).then(() => {
+    setView(V.mode || 'free');
+    if (V.persp) { persp.position.fromArray(V.persp); ctl.target.fromArray(V.target); ctl.update(); }
+    if (V.ortho && (V.mode || 'free') !== 'free') { ortho.position.fromArray(V.ortho); octl.target.fromArray(V.ortho_target); ortho.zoom = V.zoom || 1; ortho.updateProjectionMatrix(); octl.update(); }
+    display(); placeRef();
+  });
+  meshUI();
+  return (ok ? 'Opened project: ' : 'Opened project, but some edits no longer apply: ') + (P.base_build || 'mesh') + ', ' + P.ops.length + ' edits, saved ' + (P.saved_at || '').slice(0, 16).replace('T', ' ') + '.';
+}
+$('bSave').onclick = () => { if (!ED) return; const d = new Date(), stamp = d.toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  download('sniper_' + stamp + '.sniper', JSON.stringify(projectObj()), 'application/json'); };
+$('bOpen').onclick = () => $('projFile').click();
+$('projFile').onchange = () => { const f = $('projFile').files[0]; if (!f) return;
+  f.text().then(t => { $('projNote').textContent = openProject(t); $('projFile').value = ''; }); };
+$('bPaste').onclick = () => { $('pastePanel').hidden = false; $('projIn').value = ''; $('projIn').focus(); };
+$('bCancelPaste').onclick = () => { $('pastePanel').hidden = true; };
+$('bLoadPaste').onclick = () => { const msg = openProject($('projIn').value); $('projNote').textContent = msg; if (msg.startsWith('Opened')) $('pastePanel').hidden = true; };
 function editedMesh() {
   const S = ED.S, used = [...new Set(S.F.flat())].sort((a, b) => a - b), map = {}; used.forEach((v, k) => map[v] = k);
   const groups = {}; for (const g in ED.B.d.groups) { const l = ED.B.d.groups[g].filter(v => map[v] !== undefined).map(v => map[v]); if (l.length) groups[g] = l; }
@@ -1114,7 +1174,7 @@ function weightsOn() {
   cache.rig.then(m => {
     if (!weightMode) return;
     $('hud').textContent = 'Click a joint or the mesh · Shift+click adds · F flexes · Esc clears';
-    if (!W) W = buildWeights(m);
+    if (!W) { W = buildWeights(m); W.active = -1; if (PENDW) applyWeightsState(PENDW); }
     for (const P of W.parts) { P.p.material = W.mat; P.g.setAttribute('color', P.col); }
     m.group.visible = true; W.dots.visible = true; if (box) box.visible = true;
     $('clip').value = -1; pickClip(); recolor(); weightsUI(); display(); setView(mode);
