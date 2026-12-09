@@ -79,9 +79,9 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <p class="note">Click a vertex or an edge. Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
     <h2>Keys</h2>
     <div class="keys"><kbd>Click</kbd><span>select a vertex or edge</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
-    <kbd>X</kbd><span>delete the selected edge (its two faces merge)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span>
+    <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span>
     <kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
-    <div class="row" style="margin-top:8px"><button id="bDel">Delete edge (X)</button><button id="bRec">Reconnect (R)</button></div>
+    <div class="row" style="margin-top:8px"><button id="bDel">Delete (X)</button><button id="bRec">Reconnect (R)</button></div>
     <h2>Knife</h2>
     <p class="note" style="margin-top:0">Ctrl+click a vertex or edge to drop a dot. Then click an edge or vertex of a face next to it to cut that face, or click inside the face to add a bend point first. Esc cancels, Backspace removes the last point.</p>
     <div class="kv" id="knifeInfo" style="min-height:0"></div>
@@ -423,12 +423,29 @@ function applyDissolve(S, op) {
   }
   return true;
 }
+// dissolve_vertex: remove vertex v and every edge touching it; the faces around it merge into one (never a hole)
+function applyDissolveVertex(S, op) {
+  const v = S.idx[op.v]; if (v === undefined) return false;
+  const fs = facesWithV(S, v); if (fs.length < 2) return false;
+  const chain = {};        // per face: the vertices from after v round to before v, keyed by the first one
+  for (const k of fs) { const f = S.F[k], n = f.length, i = f.indexOf(v), c = [];
+    for (let j = 1; j < n; j++) c.push(f[(i + j) % n]);
+    if (chain[c[0]]) return false; chain[c[0]] = c; }
+  const merged = [], first = S.F[fs[0]][(S.F[fs[0]].indexOf(v) + 1) % S.F[fs[0]].length];
+  let key = first, used = 0;
+  do { const c = chain[key]; if (!c) return false; merged.push(...c.slice(0, -1)); key = c[c.length - 1]; used++; } while (key !== first && used <= fs.length);
+  if (key !== first || used !== fs.length || new Set(merged).size !== merged.length || merged.length < 3) return false;
+  const keep = fs[0], col = S.FC[keep];
+  S.F[keep] = merged; for (const k of fs.slice(1).sort((a, b) => b - a)) { S.F.splice(k, 1); S.FC.splice(k, 1); }
+  S.FC[fs[0]] = col; return true;
+}
 function applyMove(S, op) { for (const id in op.d) { const i = S.idx[id]; if (i !== undefined) S.V[i] = S.V[i].map((c, k) => c + op.d[id][k]); } return true; }
 function replay() {
   const S = freshState(ED.B), keep = [];
   for (const op of ED.ops) {
     if (op.op === 'move') { applyMove(S, op); keep.push(op); continue; }
     if (op.op === 'dissolve') { if (applyDissolve(S, op)) keep.push(op); continue; }
+    if (op.op === 'dissolve_vertex') { if (applyDissolveVertex(S, op)) keep.push(op); continue; }
     const made = applyCut(S, op); if (!made) continue; keep.push(op);
     op._made = made;
     if (op.mirror_of !== undefined) { const src = ED.ops[op.mirror_of]; if (src && src._made && src._made.length === made.length)
@@ -457,9 +474,23 @@ const tv = new THREE.Vector3();
 function setPos(geo, list) { const a = new Float32Array(list.length * 3); list.forEach((p, k) => { m2v(p[0], p[1], p[2], tv); a[k * 3] = tv.x; a[k * 3 + 1] = tv.y; a[k * 3 + 2] = tv.z; });
   geo.setAttribute('position', new THREE.BufferAttribute(a, 3)); geo.computeBoundingSphere(); }
 function edgesOf(S) { const seen = new Set(), out = []; S.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length], key = a < b ? a + '_' + b : b + '_' + a; if (!seen.has(key)) { seen.add(key); out.push([a, b]); } })); return out; }
+// faces of 3-4 corners fan; bigger ones (from merges) are ear-clipped in their best-fit plane so concave ones draw right
+function triangulate(S, f) {
+  const fan = () => { const o = []; for (let k = 1; k + 1 < f.length; k++) o.push([f[0], f[k], f[k + 1]]); return o; };
+  if (f.length <= 4) return fan();
+  const P = f.map(i => new THREE.Vector3(...S.V[i])), n = new THREE.Vector3();
+  P.forEach((a, k) => { const b = P[(k + 1) % P.length]; n.x += (a.y - b.y) * (a.z + b.z); n.y += (a.z - b.z) * (a.x + b.x); n.z += (a.x - b.x) * (a.y + b.y); });
+  if (n.lengthSq() < 1e-12) return fan(); n.normalize();
+  const u = new THREE.Vector3(1, 0, 0); if (Math.abs(n.x) > .9) u.set(0, 1, 0); u.sub(n.clone().multiplyScalar(u.dot(n))).normalize();
+  const w = n.clone().cross(u), pts = P.map(p => new THREE.Vector2(p.dot(u), p.dot(w)));
+  const tri = THREE.ShapeUtils.triangulateShape(pts, []);
+  if (tri.length !== f.length - 2) return fan();
+  const cw = THREE.ShapeUtils.isClockWise(pts);
+  return tri.map(t => cw ? [f[t[0]], f[t[2]], f[t[1]]] : [f[t[0]], f[t[1]], f[t[2]]]);
+}
 function refresh() {
   const S = ED.S, tp = [], cols = []; ED.triFace = [];
-  S.F.forEach((f, fi) => { for (let k = 1; k + 1 < f.length; k++) { tp.push(S.V[f[0]], S.V[f[k]], S.V[f[k + 1]]); ED.triFace.push(fi); } });
+  S.F.forEach((f, fi) => { for (const [a, b, c] of triangulate(S, f)) { tp.push(S.V[a], S.V[b], S.V[c]); ED.triFace.push(fi); } });
   setPos(E.solid.geometry, tp); E.solid.geometry.computeVertexNormals();
   ED.used = new Set(S.F.flat());
   ED.edges = edgesOf(S);
@@ -500,7 +531,7 @@ function startEditor() {
   });
 }
 function exportObj() { return {mesh_build: ED.B.d.build_id || null, units: 'cm', frame: ED.B.d.frame,
-  note: 'Replay ops in order on the build. move: add d[id] to that vertex. cut: split the face that holds all pts from the first to the last point (edge points split that edge in every face that has it); new vertices are named n1, n2, ... in creation order.',
+  note: 'Replay ops in order on the build. move: add d[id] to that vertex. dissolve: remove edge e and merge its two faces. dissolve_vertex: remove vertex v and its edges, merging the faces around it into one. cut: split the face that holds all pts from the first to the last point (edge points split that edge in every face that has it); new vertices are named n1, n2, ... in creation order.',
   ops: ED.ops.map(o => { const c = Object.assign({}, o); delete c._made; return c; })}; }
 function commit(ops) {           // one undo step
   const n0 = ED.ops.length; ED.ops.push(...ops);
@@ -523,8 +554,8 @@ function meshUI() {
   else { const m = ED.mirrorOn ? selMirror(s) : null;
     $('selInfo').textContent = s.kind === 'v' ? id(s.i) + (m ? '  (+ mirror ' + id(m.i) + ')' : '') + off(s.i)
       : 'edge ' + id(s.a) + ' – ' + id(s.b) + (m ? '  (+ mirror)' : ''); }
-  const cnt = t => ED.ops.filter(o => o.op === t).length, moves = cnt('move'), cuts = cnt('cut'), dis = cnt('dissolve');
-  $('editInfo').textContent = ED.ops.length ? moves + ' moves, ' + cuts + ' cuts, ' + dis + ' deleted edges · ' + new Set(S.F.flat()).size + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
+  const cnt = t => ED.ops.filter(o => o.op === t).length, moves = cnt('move'), cuts = cnt('cut'), dis = cnt('dissolve'), dv = cnt('dissolve_vertex');
+  $('editInfo').textContent = ED.ops.length ? moves + ' moves, ' + cuts + ' cuts, ' + dis + ' deleted edges, ' + dv + ' deleted vertices · ' + new Set(S.F.flat()).size + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
   $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.groups.length;
   $('knifeInfo').textContent = RC ? 'Reconnecting: click a vertex on one of the two faces next to the edge (green line). Esc cancels.' : K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
   try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
@@ -535,7 +566,7 @@ function setMeshMode(on) {
   $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('model').hidden = on;
   if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
   if (box) box.visible = !on;
-  if (on) { $('hud').textContent = 'Click a vertex or edge · arrows move · X deletes an edge · R reconnects an edge end · Ctrl+click cuts · Ctrl+Z undoes'; $('load').style.display = ED ? 'none' : ''; }
+  if (on) { $('hud').textContent = 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · Ctrl+click cuts · Ctrl+Z undoes'; $('load').style.display = ED ? 'none' : ''; }
   else if (M) $('hud').textContent = 'Rig version ' + M.note.slice(4) + '   Drag to orbit, right-drag to pan, wheel to zoom';
   (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
     .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
@@ -639,7 +670,14 @@ renderer.domElement.addEventListener('pointermove', e => { const r = renderer.do
 function idsMirror(ids) { const S = ED.S, out = ids.map(id => { const j = S.mirror[S.idx[id]]; return j >= 0 ? S.ids[j] : null; });
   return out.every(x => x) && !(out.every(x => ids.includes(x))) ? out : null; }
 function dissolveSel() {
-  const s = ED.sel; if (!s || s.kind !== 'e') { flash('Select an edge first, then press X to delete it.'); return; }
+  const s = ED.sel; if (!s) { flash('Select a vertex or an edge first, then press X to delete it.'); return; }
+  if (s.kind === 'v') {
+    const id = ED.S.ids[s.i], j = ED.S.mirror[s.i], ops = [{op: 'dissolve_vertex', v: id}];
+    if (ED.mirrorOn && j >= 0) ops.push({op: 'dissolve_vertex', v: ED.S.ids[j]});
+    ED.sel = null;
+    if (!commit(ops) && !(ops.length > 1 && commit([ops[0]]))) flash('That vertex can\'t be deleted: the faces around it would overlap.');
+    overlay(); meshUI(); return;
+  }
   const ids = [ED.S.ids[s.a], ED.S.ids[s.b]], ops = [{op: 'dissolve', e: ids}], m = ED.mirrorOn ? idsMirror(ids) : null;
   if (m) ops.push({op: 'dissolve', e: m});
   ED.sel = null;

@@ -12,7 +12,7 @@ three.js included, is in `web/`.
   top views, solid / wire / skeleton display, reference images behind the model.
 - **Mesh edit**: the model stage's raw mesh. Left-drag orbits, right-drag pans, the wheel zooms. Click a vertex or edge, then the
   arrow keys move it 1 mm (5 mm with Shift) along the view's left/right and up/down. Mirror left/right is on by
-  default. X deletes the selected edge (its two faces always merge, never a hole); R moves one end of the selected
+  default. X deletes the selected vertex or edge (the faces around it always merge, never a hole); R moves one end of the selected
   edge to another vertex of the faces beside it. The mesh shows unpainted: gray solid, or see-through wire. Knife: Ctrl+click a vertex or edge, click bend points inside the face, finish on an edge or vertex of that
   face to split it (mirrored too). Ctrl+Z undoes, Esc cancels / deselects. Edits are kept in the browser as a log of
   moves and cuts keyed by ring and point (e.g. `ring:ear_front#2`; new vertices are `n1`, `n2`, ...); **Copy edits**
