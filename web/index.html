@@ -80,8 +80,13 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Keys</h2>
     <div class="keys"><kbd>Click</kbd><span>select a vertex or edge</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
     <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span>
-    <kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
+    <kbd>B</kbd><span>smooth brush on / off (hold the mouse to smooth)</span><kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
     <div class="row" style="margin-top:8px"><button id="bDel">Delete (X)</button><button id="bRec">Reconnect (R)</button></div>
+    <h2>Smooth brush</h2>
+    <div class="row"><button id="bBrush">Smooth brush (B)</button></div>
+    <label for="brR">Radius <span id="brRv"></span></label><input id="brR" type="range" min="5" max="100" value="25">
+    <label for="brI">Intensity <span id="brIv"></span></label><input id="brI" type="range" min="1" max="100" value="40">
+    <p class="note">With the brush on, hold the left mouse button on the mesh to smooth; it keeps smoothing while held. Right-drag pans, the wheel zooms, middle-drag orbits. B or Esc turns it off.</p>
     <h2>Knife</h2>
     <p class="note" style="margin-top:0">Ctrl+click a vertex or edge to drop a dot. Then click an edge or vertex of a face next to it to cut that face, or click inside the face to add a bend point first. Esc cancels, Backspace removes the last point.</p>
     <div class="kv" id="knifeInfo" style="min-height:0"></div>
@@ -336,6 +341,7 @@ renderer.setAnimationLoop(now => {
     if (t >= clip.len) { if (clip.loop) t %= clip.len; else { hold += dt; t = clip.len; if (hold > 1) { t = 0; hold = 0; } } }
     pose();
   }
+  if (meshMode && BR) brushTick(dt);
   (mode === 'free' ? ctl : octl).update();
   renderer.render(scene, cam);
 });
@@ -562,6 +568,7 @@ function meshUI() {
   try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
 }
 function setMeshMode(on) {
+  if (!on && BR) setBrush(false);
   meshMode = on;
   for (const b of $('tabs').children) b.classList.toggle('on', (b.dataset.m === 'mesh') === on);
   $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('model').hidden = on;
@@ -643,7 +650,7 @@ function flash(msg) { $('knifeInfo').textContent = msg; setTimeout(() => meshUI(
 let down = null;
 renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
 renderer.domElement.addEventListener('pointermove', e => {
-  if (!meshMode || !E || e.buttons) return;
+  if (!meshMode || !E || e.buttons || BR) return;
   const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r);
   if (RC) { RC.hover = p && p.kind === 'v' ? {pos: p.pos, ok: rcOk(p.i)} : null; overlay(); return; }
   if (K) {
@@ -657,7 +664,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   overlay();
 });
 renderer.domElement.addEventListener('pointerup', e => {
-  if (!meshMode || !E || !down || e.button !== 0) return;
+  if (!meshMode || !E || !down || e.button !== 0 || BR) return;
   if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
   const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r);
   if (RC) { rcClick(p); return; }
@@ -720,6 +727,78 @@ $('bObj').onclick = () => { const m = editedMesh();
   download('sniper_mesh_edited.obj', ['# Sniper mesh edited in the Sniper Viewer mesh editor', '# ' + m.frame, '# base build ' + m.base_build + ', ' + m.V.length + ' vertices, ' + m.F.length + ' faces']
     .concat(m.V.map(p => 'v ' + p.join(' ')), m.F.map(f => 'f ' + f.map(v => v + 1).join(' '))).join('\n') + '\n', 'text/plain'); };
 $('bJson').onclick = () => download('sniper_mesh_edited.json', JSON.stringify(editedMesh()), 'application/json');
+// ---- smooth brush: while the left button is held, vertices within the radius move toward the average of their
+// neighbours (Taubin lambda/mu, so the body doesn't shrink), weighted by intensity and a cosine falloff. Mirrored;
+// centre-line vertices stay on it. One stroke = one move op (one undo step).
+let BR = null;
+const brushRing = new THREE.Mesh(new THREE.RingGeometry(.92, 1, 48), new THREE.MeshBasicMaterial({color: 0xffc66d, transparent: true, opacity: .9, depthTest: false, side: THREE.DoubleSide}));
+brushRing.renderOrder = 3; brushRing.visible = false; scene.add(brushRing);
+function brushUI() { $('brRv').textContent = '(' + (+$('brR').value / 10).toFixed(1) + ' cm)'; $('brIv').textContent = '(' + $('brI').value + ' %)'; }
+$('brR').oninput = $('brI').oninput = brushUI; brushUI();
+function setBrush(on) {
+  if (on && (K || RC)) return;
+  BR = on ? {hit: null, held: false, stroke: null} : null;
+  $('bBrush').classList.toggle('on', !!BR); brushRing.visible = false;
+  ctl.mouseButtons.LEFT = BR ? null : THREE.MOUSE.ROTATE; ctl.mouseButtons.MIDDLE = BR ? THREE.MOUSE.ROTATE : THREE.MOUSE.DOLLY;
+  octl.mouseButtons.LEFT = BR ? null : THREE.MOUSE.ROTATE;
+  if (BR) { ED.sel = null; overlay(); }
+  $('hud').textContent = BR ? 'Smooth brush: hold the left button on the mesh · [ ] radius · middle-drag orbits · B or Esc to stop'
+    : 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · B smooth brush · Ctrl+click cuts · Ctrl+Z undoes';
+  meshUI();
+}
+$('bBrush').onclick = () => setBrush(!BR);
+function brushHit(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity;
+  const h = ray.intersectObject(E.solid, false)[0]; if (!h) return null;
+  const n = h.face ? h.face.normal.clone().transformDirection(E.solid.matrixWorld) : new THREE.Vector3(0, 1, 0);
+  return {w: h.point.clone(), n, c: v2m(E.group.worldToLocal(h.point.clone()))};
+}
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!meshMode || !E || !BR) return;
+  BR.hit = brushHit(e);
+  if (BR.hit) { const rad = +$('brR').value / 1000; brushRing.position.copy(BR.hit.w).addScaledVector(BR.hit.n, .0005);
+    brushRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), BR.hit.n); brushRing.scale.setScalar(rad); brushRing.visible = true; }
+  else brushRing.visible = false;
+});
+renderer.domElement.addEventListener('pointerleave', () => { if (BR) { BR.hit = null; brushRing.visible = false; } });
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!meshMode || !E || !BR || e.button !== 0) return;
+  BR.hit = brushHit(e); BR.held = true; BR.acc = 0;
+  const S = ED.S, nb = S.V.map(() => new Set());
+  S.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length]; nb[a].add(b); nb[b].add(a); }));
+  BR.stroke = {start: S.V.map(p => p.slice()), nb: nb.map(x => [...x])};
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+function endStroke() {
+  if (!BR || !BR.held) return; BR.held = false;
+  const S = ED.S, st = BR.stroke, d = {}; BR.stroke = null;
+  S.V.forEach((p, i) => { const o = p.map((c, k) => +(c - st.start[i][k]).toFixed(4)); if (o.some(x => Math.abs(x) > 1e-4)) d[S.ids[i]] = o; });
+  S.V.forEach((p, i) => S.V[i] = st.start[i]);
+  if (Object.keys(d).length) commit([{op: 'move', d}]); else { refresh(); meshUI(); }
+}
+renderer.domElement.addEventListener('pointerup', e => { if (e.button === 0) endStroke(); });
+renderer.domElement.addEventListener('pointercancel', endStroke);
+function brushTick(dt) {
+  if (!BR.held || !BR.hit || !BR.stroke) return;
+  BR.acc += dt; if (BR.acc < 1 / 30) return; const step = Math.min(BR.acc, .1); BR.acc = 0;
+  const S = ED.S, nb = BR.stroke.nb, rad = +$("brR").value / 10, k0 = +$("brI").value / 100 * step * 30;
+  const C = BR.hit.c, centres = ED.mirrorOn ? [C, [C[0], C[1], -C[2]]] : [C];
+  const w = new Float32Array(S.V.length); let any = false;
+  S.V.forEach((p, i) => { if (!ED.used.has(i)) return; let best = 0;
+    for (const c of centres) { const dd = Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]); if (dd < rad) best = Math.max(best, .5 * (1 + Math.cos(Math.PI * dd / rad))); }
+    if (best > 0) { w[i] = Math.min(.9, best * k0); any = true; } });
+  if (!any) return;
+  const onMid = i => Math.abs(BR.stroke.start[i][2]) < 1e-3 && ED.mirrorOn;
+  const pass = lam => { const nv = S.V.map(p => p.slice());
+    S.V.forEach((p, i) => { if (!w[i] || !nb[i].length) return; const avg = [0, 0, 0];
+      nb[i].forEach(j => { avg[0] += S.V[j][0]; avg[1] += S.V[j][1]; avg[2] += S.V[j][2]; });
+      for (let k = 0; k < 3; k++) nv[i][k] = p[k] + lam * w[i] * (avg[k] / nb[i].length - p[k]);
+      if (onMid(i)) nv[i][2] = p[2]; });
+    S.V = nv; };
+  pass(.63); pass(-.67);
+  refresh();
+}
 // ---- arrow keys: move along the world axis closest to the screen's right / up
 const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 function screenAxis(dirV, skip) {
@@ -744,6 +823,9 @@ window.addEventListener('keydown', e => {
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !K && !RC) { e.preventDefault(); setBrush(!BR); return; }
+  if (BR && (e.key === '[' || e.key === ']')) { const r = $('brR'); r.value = +r.value + (e.key === ']' ? 5 : -5); brushUI(); return; }
+  if (e.key === 'Escape' && BR) { setBrush(false); return; }
   if (e.key === 'Escape') { if (RC) RC = null; else if (K) K = null; else ED.sel = null; overlay(); meshUI(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X' || e.key === 'Delete')) { e.preventDefault(); dissolveSel(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); startReconnect(); return; }
