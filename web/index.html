@@ -85,7 +85,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="kv" id="selInfo">Click a vertex or an edge in the viewport.</div>
     <p class="note">Click a vertex or an edge. Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
     <h2>Keys</h2>
-    <div class="keys"><kbd>Click</kbd><span>select a vertex or edge</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
+    <div class="keys"><kbd>Click</kbd><span>select a vertex or edge</span><kbd>Shift+click</kbd><span>add or remove a vertex or edge; arrows move them all together</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
     <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole; a point left with two edges gets a new edge across)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span>
     <kbd>Click dashed</kbd><span>a dashed line is a hidden fold inside a merged face: click it to make it a real edge</span><kbd>B</kbd><span>smooth brush on / off (hold the mouse to smooth)</span><kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
     <div class="row" style="margin-top:8px"><button id="bDel">Delete (X)</button><button id="bRec">Reconnect (R)</button></div>
@@ -525,7 +525,9 @@ function replay() {
   }
   ED.S = S;
   const n = S.V.length, sl = ED.sel;
-  if (sl && (sl.kind === 'v' ? sl.i >= n : sl.a >= n || sl.b >= n || (!S.F.some(f => edgeIn(f, sl.a, sl.b) >= 0)))) ED.sel = null;
+  const gone = x => x.kind === 'v' ? x.i >= n : x.a >= n || x.b >= n || !S.F.some(f => edgeIn(f, x.a, x.b) >= 0);
+  if (sl && gone(sl)) ED.sel = null;
+  ED.extra = (ED.extra || []).filter(x => !gone(x)); if (!ED.sel && ED.extra.length) ED.sel = ED.extra.pop();
   return keep.length === ED.ops.length;
 }
 // ---- drawing
@@ -592,8 +594,7 @@ const YEL = [1, .78, .3], DIM = [.62, .5, .3], KN = [.35, .85, .55], BAD = [.95,
 function overlay() {
   const S = ED.S, P = [], PC = [], L = [], LC = [];
   const pt = (p, c) => { P.push(p); PC.push(...c); }, ln = (a, b, c) => { L.push(a, b); LC.push(...c, ...c); };
-  const sel = ED.sel;
-  if (sel) {
+  for (const sel of selItems()) {
     const mir = ED.mirrorOn ? selMirror(sel) : null;
     if (sel.kind === 'v') { pt(S.V[sel.i], YEL); if (mir) pt(S.V[mir.i], DIM); }
     else { ln(S.V[sel.a], S.V[sel.b], YEL); pt(S.V[sel.a], YEL); pt(S.V[sel.b], YEL); if (mir) { ln(S.V[mir.a], S.V[mir.b], DIM); } }
@@ -614,7 +615,7 @@ const storeKey = () => 'sniper-mesh-edits:' + (ED && ED.B.d.build_id || 'mesh');
 function startEditor() {
   if (ED) return Promise.resolve();
   return loadMeshData().then(B => {
-    ED = {B, ops: [], groups: [], sel: null, mirrorOn: true}; E = buildEditor(); E.group.visible = meshMode;
+    ED = {B, ops: [], groups: [], sel: null, extra: [], mirrorOn: true}; E = buildEditor(); E.group.visible = meshMode;
     try { const saved = JSON.parse(localStorage.getItem(storeKey()) || 'null');
       if (saved && saved.ops) { ED.ops = saved.ops; ED.groups = saved.ops.map(() => 1); }
       else if (saved && saved.edits) { ED.ops = Object.keys(saved.edits).map(id => ({op: 'move', d: {[id]: saved.edits[id]}})); ED.groups = [ED.ops.length]; } } catch (e) {}
@@ -631,6 +632,16 @@ function commit(ops) {           // one undo step
   ED.groups.push(ops.length); refresh(); meshUI(); return true;
 }
 function undo() { const g = ED && ED.groups.pop(); if (!g) return; ED.ops.length -= g; K = null; replay(); refresh(); meshUI(); }
+// selection: ED.sel is the last item clicked; Shift+click adds or removes items in ED.extra
+function selItems() { return ED.sel ? [ED.sel, ...ED.extra] : []; }
+function sameItem(x, y) { return x.kind === y.kind && (x.kind === 'v' ? x.i === y.i : sameSet([x.a, x.b], [y.a, y.b])); }
+function selVerts() { const o = []; selItems().forEach(x => (x.kind === 'v' ? [x.i] : [x.a, x.b]).forEach(i => { if (!o.includes(i)) o.push(i); })); return o; }
+function shiftPick(it) {
+  if (!it) return;
+  const all = selItems(), k = all.findIndex(x => sameItem(x, it));
+  if (k >= 0) { all.splice(k, 1); ED.sel = all.shift() || null; ED.extra = all; }
+  else { if (ED.sel) ED.extra.unshift(ED.sel); ED.sel = it; }
+}
 function selMirror(sel) {
   const m = ED.S.mirror;
   if (sel.kind === 'v') return m[sel.i] >= 0 ? {kind: 'v', i: m[sel.i]} : null;
@@ -642,6 +653,7 @@ function meshUI() {
   const S = ED.S, s = ED.sel, id = i => S.ids[i];
   const off = i => { const b = ED.B.d.V[i]; if (!b) return ''; const o = S.V[i].map((c, k) => ((c - b[k]) * 10).toFixed(0)); return '\noffset mm  fwd ' + o[0] + '  up ' + o[1] + '  right ' + o[2]; };
   if (!s) $('selInfo').textContent = 'Click a vertex or an edge in the viewport.';
+  else if (ED.extra.length) $('selInfo').textContent = (ED.extra.length + 1) + ' items selected, ' + selVerts().length + ' vertices' + (ED.mirrorOn ? ' (+ mirror)' : '') + '\nlast: ' + (s.kind === 'v' ? id(s.i) : 'edge ' + id(s.a) + ' – ' + id(s.b));
   else { const m = ED.mirrorOn ? selMirror(s) : null;
     $('selInfo').textContent = s.kind === 'v' ? id(s.i) + (m ? '  (+ mirror ' + id(m.i) + ')' : '') + off(s.i)
       : 'edge ' + id(s.a) + ' – ' + id(s.b) + (m ? '  (+ mirror)' : ''); }
@@ -725,7 +737,7 @@ function kMirrorRef(ref) {
   const f = ref.f.map(mi); return f.every(x => x) ? {f, p: [ref.p[0], ref.p[1], -ref.p[2]]} : null;
 }
 function kClick(p) {
-  if (!K) { if (p && p.kind !== 'f') { K = {pts: [p]}; ED.sel = null; } overlay(); meshUI(); return; }
+  if (!K) { if (p && p.kind !== 'f') { K = {pts: [p]}; ED.sel = null; ED.extra = []; } overlay(); meshUI(); return; }
   if (!kOk(p)) return;
   if (p.kind === 'f') { K.pts.push(p); overlay(); meshUI(); return; }
   // the chain since the last edge / vertex point is one face split
@@ -743,7 +755,7 @@ function promoteDiag(p) {   // a dashed diagonal becomes a real edge: a cut from
   const S = ED.S, op = {op: 'cut', pts: [{v: S.ids[p.a]}, {v: S.ids[p.b]}]}, ops = [op];
   if (ED.mirrorOn) { const m = op.pts.map(kMirrorRef);
     if (m.every(x => x) && !sameSet([m[0].v, m[1].v], [op.pts[0].v, op.pts[1].v])) ops.push({op: 'cut', pts: m, mirror_of: ED.ops.length}); }
-  HOVD = null; ED.sel = null;
+  HOVD = null; ED.sel = null; ED.extra = [];
   if (!commit(ops) && ops.length > 1 && !commit([op])) flash('That diagonal can\'t become an edge.');
   overlay(); meshUI();
 }
@@ -768,11 +780,12 @@ renderer.domElement.addEventListener('pointermove', e => {
 renderer.domElement.addEventListener('pointerup', e => {
   if (!meshMode || !E || !down || e.button !== 0 || BR) return;
   if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
-  const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r, !K && !RC && !(e.ctrlKey || e.metaKey));
+  const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r, !K && !RC && !(e.ctrlKey || e.metaKey) && !e.shiftKey);
   if (p && p.kind === 'd') { promoteDiag(p); return; }
   if (RC) { rcClick(p); return; }
   if (K || e.ctrlKey || e.metaKey) { kClick(p); return; }
-  ED.sel = !p || p.kind === 'f' ? null : p.kind === 'v' ? {kind: 'v', i: p.i} : {kind: 'e', a: p.a, b: p.b};
+  const it = !p || p.kind === 'f' ? null : p.kind === 'v' ? {kind: 'v', i: p.i} : {kind: 'e', a: p.a, b: p.b};
+  if (e.shiftKey) shiftPick(it); else { ED.sel = it; ED.extra = []; }
   overlay(); meshUI();
 });
 // ---- X: delete the selected edge (merge its two faces); R: move one end of it to another vertex of those faces
@@ -781,17 +794,26 @@ renderer.domElement.addEventListener('pointermove', e => { const r = renderer.do
 function idsMirror(ids) { const S = ED.S, out = ids.map(id => { const j = S.mirror[S.idx[id]]; return j >= 0 ? S.ids[j] : null; });
   return out.every(x => x) && !(out.every(x => ids.includes(x))) ? out : null; }
 function dissolveSel() {
+  if (ED.sel && ED.extra.length) {   // several selected: delete them all as one undo step, else each one that can go
+    const S = ED.S, items = selItems(), groups = items.map(x => { if (x.kind === 'v') { const j = S.mirror[x.i], o = [{op: 'dissolve_vertex', v: S.ids[x.i], fix: 1}];
+        if (ED.mirrorOn && j >= 0) o.push({op: 'dissolve_vertex', v: S.ids[j], fix: 1}); return o; }
+      const ids = [S.ids[x.a], S.ids[x.b]], o = [{op: 'dissolve', e: ids, fix: 1}], m = ED.mirrorOn ? idsMirror(ids) : null; if (m) o.push({op: 'dissolve', e: m, fix: 1}); return o; });
+    const seen = new Set(), ops = []; groups.flat().forEach(o => { const k = o.v || o.e.slice().sort().join('|'); if (!seen.has(k)) { seen.add(k); ops.push(o); } });
+    ED.sel = null; ED.extra = [];
+    if (!commit(ops)) { let bad = 0; for (const o of ops) if (!commit([o])) bad++; if (bad) flash(bad + ' of the selected items couldn\'t be deleted.'); }
+    overlay(); meshUI(); return;
+  }
   const s = ED.sel; if (!s) { flash('Select a vertex or an edge first, then press X to delete it.'); return; }
   if (s.kind === 'v') {
     const id = ED.S.ids[s.i], j = ED.S.mirror[s.i], ops = [{op: 'dissolve_vertex', v: id, fix: 1}];
     if (ED.mirrorOn && j >= 0) ops.push({op: 'dissolve_vertex', v: ED.S.ids[j], fix: 1});
-    ED.sel = null;
+    ED.sel = null; ED.extra = [];
     if (!commit(ops) && !(ops.length > 1 && commit([ops[0]]))) flash('That vertex can\'t be deleted: the faces around it would overlap.');
     overlay(); meshUI(); return;
   }
   const ids = [ED.S.ids[s.a], ED.S.ids[s.b]], ops = [{op: 'dissolve', e: ids, fix: 1}], m = ED.mirrorOn ? idsMirror(ids) : null;
   if (m) ops.push({op: 'dissolve', e: m, fix: 1});
-  ED.sel = null;
+  ED.sel = null; ED.extra = [];
   if (!commit(ops) && !(ops.length > 1 && commit([ops[0]]))) flash('That edge can\'t be deleted: its two faces share more than one edge.');
   overlay(); meshUI();
 }
@@ -810,7 +832,7 @@ function rcClick(p) {
   const S = ED.S, id = i => S.ids[i], e = [id(RC.fixed), id(RC.moving)], c = id(p.i);
   const ops = [{op: 'dissolve', e}, {op: 'cut', pts: [{v: e[0]}, {v: c}]}];
   if (ED.mirrorOn) { const m = idsMirror([e[0], e[1], c]); if (m) ops.push({op: 'dissolve', e: [m[0], m[1]]}, {op: 'cut', pts: [{v: m[0]}, {v: m[2]}]}); }
-  RC = null; ED.sel = null;
+  RC = null; ED.sel = null; ED.extra = [];
   if (!commit(ops) && !(ops.length > 2 && commit(ops.slice(0, 2)))) flash('That reconnection is not possible.');
   overlay(); meshUI();
 }
@@ -844,7 +866,7 @@ function setBrush(on) {
   $('bBrush').classList.toggle('on', !!BR); brushRing.visible = false;
   ctl.mouseButtons.LEFT = BR ? null : THREE.MOUSE.ROTATE; ctl.mouseButtons.MIDDLE = BR ? THREE.MOUSE.ROTATE : THREE.MOUSE.DOLLY;
   octl.mouseButtons.LEFT = BR ? null : THREE.MOUSE.ROTATE;
-  if (BR) { ED.sel = null; overlay(); }
+  if (BR) { ED.sel = null; ED.extra = []; overlay(); }
   $('hud').textContent = BR ? 'Smooth brush: hold the left button on the mesh · [ ] radius · middle-drag orbits · B or Esc to stop'
     : 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · B smooth brush · Ctrl+click cuts · Ctrl+Z undoes';
   meshUI();
@@ -915,9 +937,11 @@ function moveSel(h, vv, step) {
   const [hx, hs] = screenAxis(right, -1), [vx, vs] = screenAxis(up, hx);
   const dV = new THREE.Vector3(); if (h) dV.setComponent(hx, h * hs * step); if (vv) dV.setComponent(vx, vv * vs * step);
   const dm = v2m(dV).map(c => +c.toFixed(3)), S = ED.S, d = {};
-  const vs_ = s.kind === 'v' ? [s.i] : [s.a, s.b];
-  vs_.forEach(i => d[S.ids[i]] = dm);
-  if (ED.mirrorOn) vs_.forEach(i => { const j = S.mirror[i]; if (j >= 0 && !vs_.includes(j)) d[S.ids[j]] = [dm[0], dm[1], -dm[2]]; });
+  const vs_ = selVerts(), done = new Set();
+  for (const i of vs_) { if (done.has(i)) continue; done.add(i);
+    const j = ED.mirrorOn ? S.mirror[i] : -1, onMid = ED.mirrorOn && Math.abs(S.V[i][2]) < 1e-4;
+    d[S.ids[i]] = onMid ? [dm[0], dm[1], 0] : dm;                       // centre-line points stay on the centre line
+    if (j >= 0 && !done.has(j)) { done.add(j); d[S.ids[j]] = [dm[0], dm[1], -dm[2]]; } }   // a selected point and its twin stay mirrored
   commit([{op: 'move', d}]);
   overlay();
 }
@@ -929,7 +953,7 @@ window.addEventListener('keydown', e => {
   if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !K && !RC) { e.preventDefault(); setBrush(!BR); return; }
   if (BR && (e.key === '[' || e.key === ']')) { const r = $('brR'); r.value = +r.value + (e.key === ']' ? 5 : -5); brushUI(); return; }
   if (e.key === 'Escape' && BR) { setBrush(false); return; }
-  if (e.key === 'Escape') { if (RC) RC = null; else if (K) K = null; else ED.sel = null; overlay(); meshUI(); return; }
+  if (e.key === 'Escape') { if (RC) RC = null; else if (K) K = null; else { ED.sel = null; ED.extra = []; } overlay(); meshUI(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X' || e.key === 'Delete')) { e.preventDefault(); dissolveSel(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); startReconnect(); return; }
   if (e.key === 'Backspace' && K) { e.preventDefault(); K.pts.pop(); if (!K.pts.length) K = null; overlay(); meshUI(); return; }
@@ -942,7 +966,7 @@ $('bMirror').onclick = () => { ED.mirrorOn = !ED.mirrorOn; overlay(); meshUI(); 
 $('bUndo').onclick = undo;
 $('bDel').onclick = () => dissolveSel();
 $('bRec').onclick = () => startReconnect();
-$('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; replay(); refresh(); meshUI(); };
+$('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; ED.extra = []; replay(); refresh(); meshUI(); };
 $('bCopy').onclick = () => {
   const txt = JSON.stringify(exportObj(), null, 1), ta = $('editOut'); ta.value = txt; ta.hidden = false; ta.select();
   const done = () => { ta.blur(); $('bCopy').textContent = 'Copied'; setTimeout(() => $('bCopy').textContent = 'Copy edits', 1500); };
