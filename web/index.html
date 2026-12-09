@@ -174,16 +174,17 @@ const octl = new THREE.OrbitControls(ortho, renderer.domElement); octl.enableRot
 const TARGET = new THREE.Vector3(0, 0.17, 0.08);
 
 // --- reference backdrops (image faces right in side view)
-const REF = {side: 'refs/side.jpg', front: 'refs/front.jpg', top: 'refs/top_good.jpg'};
+const REF = {side: 'refs/side.jpg', front: 'refs/front.jpg', top: 'refs/top_good.jpg', sideMesh: 'refs/side_mesh.jpg'};   // sideMesh: the mesh editor's side view
 // default fit: side image height 0.475 m spans the cat's 0.31 m ear height; centre chosen to put its feet on the grid
-const FIT = {side: {h: .475, a: 900 / 675, c: [.134, .185]}, front: {h: .36, a: 675 / 900, c: [0, .16]}, top: {h: .62, a: 675 / 900, c: [0, .08]}};
+// sideMesh (1344x756): nose x 1096 px, tail tip 113 px, ears 135 px, feet 684 px, fitted to the editor mesh at 0.663 mm/px
+const FIT = {sideMesh: {h: .501, a: 1344 / 756, c: [.121, .203]}, side: {h: .475, a: 900 / 675, c: [.134, .185]}, front: {h: .36, a: 675 / 900, c: [0, .16]}, top: {h: .62, a: 675 / 900, c: [0, .08]}};
 const tex = {}, loader = new THREE.TextureLoader();
 for (const k in REF) loader.load(REF[k], t => { t.encoding = THREE.sRGBEncoding; tex[k] = t; placeRef(); });
 const refMat = new THREE.MeshBasicMaterial({transparent: true, opacity: .55, depthWrite: false});
 const refPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), refMat); refPlane.renderOrder = -1; refPlane.visible = false; scene.add(refPlane);
 let showRef = true;
 function placeRef() {
-  const f = FIT[mode], t = tex[mode];
+  const key = mode === 'side' && meshMode ? 'sideMesh' : mode, f = FIT[key], t = tex[key];
   refPlane.visible = showRef && !!f && !!t;
   if (!refPlane.visible) return;
   refMat.map = t; refMat.needsUpdate = true; refMat.opacity = $('rOp').value / 100;
