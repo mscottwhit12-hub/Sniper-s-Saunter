@@ -1,0 +1,17 @@
+unity_vs_python_max_joint_diff_mm 0.00
+unity_vs_python_rig_rot_diff 0.0000
+unity_vs_python_helper_rot_diff 0.0000
+{"ToesFL": {"min_y": 0.0149, "max_lift": 0.0471, "stance_slide_mm": 1.2}, "ToesFR": {"min_y": 0.0149, "max_lift": 0.0475, "stance_slide_mm": 1.9}, "ToesHL": {"min_y": 0.0153, "max_lift": 0.0143, "stance_slide_mm": 0.5}, "ToesHR": {"min_y": 0.015, "max_lift": 0.0145, "stance_slide_mm": 2.1}}
+frames 53 -> preview_out
+--- low-poly cat
+unity_vs_python_max_joint_diff_mm 0.00
+unity_vs_python_rig_rot_diff 0.0000
+unity_vs_python_helper_rot_diff 0.0000
+{"ToesFL": {"min_y": 0.0149, "max_lift": 0.0574, "stance_slide_mm": 1.5}, "ToesFR": {"min_y": 0.0149, "max_lift": 0.0581, "stance_slide_mm": 2.3}, "ToesHL": {"min_y": 0.0153, "max_lift": 0.0154, "stance_slide_mm": 0.6}, "ToesHR": {"min_y": 0.015, "max_lift": 0.0157, "stance_slide_mm": 2.4}}
+frames 53 -> preview_lp
+--- Poly cat
+unity_vs_python_max_joint_diff_mm 0.00
+unity_vs_python_rig_rot_diff 0.0000
+unity_vs_python_helper_rot_diff 0.0000
+{"ToesFL": {"min_y": 0.015, "max_lift": 0.0816, "stance_slide_mm": 2.2}, "ToesFR": {"min_y": 0.015, "max_lift": 0.0834, "stance_slide_mm": 3.4}, "ToesHL": {"min_y": 0.0153, "max_lift": 0.0158, "stance_slide_mm": 0.7}, "ToesHR": {"min_y": 0.015, "max_lift": 0.0162, "stance_slide_mm": 2.6}}
+frames 53 -> preview_poly
