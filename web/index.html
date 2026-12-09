@@ -38,6 +38,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .note{color:var(--mute);font-size:12px;margin-top:6px}
 .tabs{display:flex;gap:4px}
 .tabs button{min-height:30px}
+.kv:empty{display:none}
 .kv{white-space:pre-line;font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-height:34px;word-break:break-all}
 textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;margin-top:6px}
 @media(max-width:760px){
@@ -71,15 +72,18 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="1000" value="0">
     </div>
     <div id="meshPanel" hidden>
-    <h2>Selected vertex</h2>
-    <div class="kv" id="selInfo">Click a vertex in the viewport.</div>
-    <p class="note">Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
+    <h2>Selected</h2>
+    <div class="kv" id="selInfo">Click a vertex or an edge in the viewport.</div>
+    <p class="note">Click a vertex or an edge. Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
+    <h2>Knife</h2>
+    <p class="note" style="margin-top:0">Ctrl+click a vertex or edge to drop a dot. Then click an edge or vertex of a face next to it to cut that face, or click inside the face to add a bend point first. Esc cancels, Backspace removes the last point.</p>
+    <div class="kv" id="knifeInfo" style="min-height:0"></div>
     <div class="row" style="margin-top:8px"><button id="bMirror" class="on">Mirror left/right</button><button id="bUndo">Undo</button></div>
     <h2>Edits</h2>
-    <div class="kv" id="editInfo">No vertices moved.</div>
+    <div class="kv" id="editInfo">No edits.</div>
     <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
     <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
-    <p class="note" id="meshNote">Edits are offsets from the model build, in cm, keyed by ring and point. Hand them to the model thread to bake them into the build.</p>
+    <p class="note" id="meshNote">Edits are a log of moves and cuts on the model build, in cm, keyed by ring and point. Copy them for the model thread to replay in the build.</p>
     </div>
     <div id="refPanel">
     <h2>Reference</h2>
@@ -271,7 +275,7 @@ let solid = true, wireOn = false, skelOn = false;
 function display() {
   $('bSolid').classList.toggle('on', solid); $('bWire').classList.toggle('on', wireOn); $('bSkel').classList.toggle('on', skelOn && !meshMode);
   $('bSkel').disabled = meshMode;
-  if (meshMode) { if (E) { E.solid.visible = solid; E.lines.visible = wireOn || !solid; } return; }
+  if (meshMode) { if (E) { E.solid.visible = solid; E.lines.visible = true; E.lines.material.opacity = wireOn || !solid ? .9 : .45; } return; }
   if (!M) return;
   M.wire.visible = wireOn || !solid && !skelOn; M.helper.visible = skelOn;
   for (const m of M.parts || [M.mesh]) { m.visible = solid; const mt = m.material; mt.transparent = skelOn && solid; mt.opacity = skelOn && solid ? .45 : 1; mt.needsUpdate = true; }
@@ -321,92 +325,170 @@ renderer.setAnimationLoop(now => {
   (mode === 'free' ? ctl : octl).update();
   renderer.render(scene, cam);
 });
-// --- mesh edit mode: the model stage's raw mesh (no rig), single-vertex moves with the arrow keys
+// --- mesh edit mode: the model stage's raw mesh (no rig). Every change is an op in a log that is replayed on the
+// model build: {op:'move', d:{id:[dx,dy,dz]}} and {op:'cut', pts:[B0, I1..Ik, B1]} (a face split from one edge or
+// vertex to another, through optional points inside the face). New vertices get ids n1, n2, … in creation order.
 // mesh.json frame: cm, x toward the nose, y up, z = cat's right. Viewer frame: m, +X = cat's left, y up, +Z = forward.
 function m2v(x, y, z, o) { return o.set(-z / 100, y / 100, x / 100); }
+function v2m(o) { return [o.z * 100, o.y * 100, -o.x * 100]; }
 const GROUP_RANK = n => ['ring', 'leg', 'cap', 'socket', 'sole'].indexOf(n.split(':')[0]);
+let ED = null;
 function loadMeshData() {
   return fetch('mesh.json').then(r => r.json()).then(d => {
-    const nV = d.V.length, base = d.V.map(v => v.slice());
-    // stable ids: the first ring / leg / cap group a vertex is in, plus its place in that group's list
-    const ids = new Array(nV).fill(null);
+    const nV = d.V.length, ids = new Array(nV).fill(null);
     Object.keys(d.groups).sort((a, b) => GROUP_RANK(a) - GROUP_RANK(b)).forEach(g => d.groups[g].forEach((v, k) => { if (!ids[v]) ids[v] = g + '#' + k; }));
     ids.forEach((v, i) => { if (!v) ids[i] = 'v' + i; });
-    // mirror partner: same x, y with z negated (none for points on the centre line)
     const key = v => v[0].toFixed(3) + ',' + v[1].toFixed(3) + ',' + v[2].toFixed(3), at = {};
-    base.forEach((v, i) => at[key(v)] = i);
-    const mirror = base.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
-    // triangles (fan per face), one colour per face, flat shaded
-    const tris = [], cols = [], pal = {};
-    for (const k in d.palette) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
-    d.F.forEach((f, fi) => { const c = pal[d.face_colors ? d.face_colors[fi] : ''] || pal.orange || new THREE.Color(0xd9853a);
-      for (let k = 1; k + 1 < f.length; k++) { tris.push(f[0], f[k], f[k + 1]); for (let r = 0; r < 3; r++) cols.push(c.r, c.g, c.b); } });
-    const edges = new Set(); d.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length]; edges.add(a < b ? a + '_' + b : b + '_' + a); }));
-    const E2 = [...edges].map(s => s.split('_').map(Number)).flat();
-    return {d, nV, base, ids, mirror, tris, cols, E2};
+    d.V.forEach((v, i) => at[key(v)] = i);
+    const mirror = d.V.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
+    const pal = {}; for (const k in d.palette) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
+    return {d, ids, mirror, pal, FC: d.F.map((f, i) => d.face_colors ? d.face_colors[i] : 'orange')};
   });
 }
-let ED = null;
-function buildEditor(D) {
-  const group = new THREE.Group(); scene.add(group);
-  const cur = D.base.map(v => v.slice());
-  const sg = new THREE.BufferGeometry();
-  sg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.tris.length * 3), 3));
-  sg.setAttribute('color', new THREE.Float32BufferAttribute(D.cols, 3));
-  const solidM = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.E2.length * 3), 3));
-  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color: 0x3a2a1c, transparent: true, opacity: .55}));
-  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.nV * 3), 3));
-  const dots = new THREE.Points(pg, new THREE.PointsMaterial({color: 0x1f2024, size: 5, sizeAttenuation: false}));
-  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
-  const hiCol = new Float32Array(6); hg.setAttribute('color', new THREE.Float32BufferAttribute(hiCol, 3));
-  const hi = new THREE.Points(hg, new THREE.PointsMaterial({size: 11, sizeAttenuation: false, vertexColors: true, depthTest: false}));
-  hi.renderOrder = 2; group.add(solidM, lines, dots, hi);
-  const v = new THREE.Vector3();
-  // stand the mesh on the grid, centred like the animation view
-  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
-  D.base.forEach(p => { m2v(p[0], p[1], p[2], v); [v.x, v.y, v.z].forEach((c, k) => { mn[k] = Math.min(mn[k], c); mx[k] = Math.max(mx[k], c); }); });
-  group.position.set(-(mn[0] + mx[0]) / 2, -mn[1], TARGET.z - (mn[2] + mx[2]) / 2);
-  function refresh() {
-    const P = sg.attributes.position.array; D.tris.forEach((i, k) => { m2v(...cur[i], v); P[k * 3] = v.x; P[k * 3 + 1] = v.y; P[k * 3 + 2] = v.z; });
-    sg.attributes.position.needsUpdate = true; sg.computeVertexNormals(); sg.computeBoundingSphere();
-    const L = lg.attributes.position.array; D.E2.forEach((i, k) => { m2v(...cur[i], v); L[k * 3] = v.x; L[k * 3 + 1] = v.y; L[k * 3 + 2] = v.z; });
-    lg.attributes.position.needsUpdate = true; lg.computeBoundingSphere();
-    const Q = pg.attributes.position.array; cur.forEach((p, i) => { m2v(...p, v); Q[i * 3] = v.x; Q[i * 3 + 1] = v.y; Q[i * 3 + 2] = v.z; });
-    pg.attributes.position.needsUpdate = true; pg.computeBoundingSphere();
-    const H = hg.attributes.position.array, sel = ED && ED.sel, mi = sel >= 0 && ED.mirrorOn ? D.mirror[sel] : -1;
-    if (sel >= 0) { m2v(...cur[sel], v); H.set([v.x, v.y, v.z], 0); hiCol.set([1, .78, .3], 0); }
-    if (mi >= 0) { m2v(...cur[mi], v); H.set([v.x, v.y, v.z], 3); hiCol.set([.62, .5, .3], 3); }
-    hg.setDrawRange(0, sel >= 0 ? (mi >= 0 ? 2 : 1) : 0);
-    hg.attributes.position.needsUpdate = true; hg.attributes.color.needsUpdate = true; hg.computeBoundingSphere();
-  }
-  return {group, solid: solidM, lines, dots, cur, refresh};
+// ---- topology state, rebuilt from the base by replaying the op log
+function freshState(B) {
+  const S = {V: B.d.V.map(v => v.slice()), F: B.d.F.map(f => f.slice()), FC: B.FC.slice(), ids: B.ids.slice(), mirror: B.mirror.slice(), n: 0, idx: {}};
+  S.ids.forEach((id, i) => S.idx[id] = i); return S;
 }
-const storeKey = () => 'sniper-mesh-edits:' + (ED && ED.D.d.build_id || 'mesh');
+function addVert(S, p) { const i = S.V.length; S.V.push(p); S.ids.push('n' + (++S.n)); S.idx[S.ids[i]] = i; S.mirror.push(-1); return i; }
+function facesWithV(S, v) { const out = []; S.F.forEach((f, k) => { if (f.includes(v)) out.push(k); }); return out; }
+function edgeIn(f, a, b) { const n = f.length; for (let k = 0; k < n; k++) { const x = f[k], y = f[(k + 1) % n]; if (x === a && y === b || x === b && y === a) return k; } return -1; }
+function facesWithE(S, a, b) { const out = []; S.F.forEach((f, k) => { if (edgeIn(f, a, b) >= 0) out.push(k); }); return out; }
+function splitEdge(S, a, b, t) {      // new vertex on edge a-b, inserted in every face that has the edge (stays watertight)
+  const A = S.V[a], Bv = S.V[b], i = addVert(S, A.map((c, k) => c + (Bv[k] - c) * t));
+  S.F.forEach(f => { const k = edgeIn(f, a, b); if (k >= 0) f.splice(k + 1, 0, i); });
+  return i;
+}
+function sameSet(f, list) { return f.length === list.length && list.every(v => f.includes(v)); }
+// pts: {v:id} | {e:[idA, idB], t} | {f:[ids], p:[x,y,z]}; returns the created vertex ids, or null if the cut is invalid
+function applyCut(S, op) {
+  const pts = op.pts; if (pts.length < 2) return null;
+  const b0 = pts[0], b1 = pts[pts.length - 1], mid = pts.slice(1, -1);
+  if (b0.f || b1.f || mid.some(p => !p.f)) return null;
+  const I = id => S.idx[id];
+  if ([b0, b1].some(p => p.v ? I(p.v) === undefined : I(p.e[0]) === undefined || I(p.e[1]) === undefined)) return null;
+  const facesOf = p => p.v ? facesWithV(S, I(p.v)) : facesWithE(S, I(p.e[0]), I(p.e[1]));
+  let cand = facesOf(b0).filter(k => facesOf(b1).includes(k));
+  if (mid.length) { const fv = mid[0].f.map(I); if (fv.some(x => x === undefined)) return null; cand = cand.filter(k => sameSet(S.F[k], fv)); }
+  if (cand.length !== 1 && !(cand.length > 1 && !mid.length)) return null;
+  const F = cand[0];
+  if (b0.e && b1.e && sameSet([I(b0.e[0]), I(b0.e[1])], [I(b1.e[0]), I(b1.e[1])])) return null;
+  const created = [];
+  const resolve = p => { if (p.v) return I(p.v); const i = splitEdge(S, I(p.e[0]), I(p.e[1]), p.t); created.push(S.ids[i]); return i; };
+  const v0 = resolve(b0);
+  const inner = mid.map(p => { const i = addVert(S, p.p.slice()); created.push(S.ids[i]); return i; });
+  const v1 = resolve(b1);
+  // created order: B0's new vertex (if on an edge), inner points, B1's new vertex
+  const f = S.F[F], n = f.length, i0 = f.indexOf(v0), i1 = f.indexOf(v1);
+  if (i0 < 0 || i1 < 0 || v0 === v1) return null;
+  if (!inner.length && ((i0 + 1) % n === i1 || (i1 + 1) % n === i0)) return null;    // already an edge
+  const walk = (s, e) => { const o = []; for (let k = s; ; k = (k + 1) % n) { o.push(f[k]); if (k === e) break; } return o; };
+  const A = walk(i0, i1).concat(inner.slice().reverse()), Bp = walk(i1, i0).concat(inner);
+  S.F[F] = A; S.F.push(Bp); S.FC.push(S.FC[F]);
+  return created;
+}
+function applyMove(S, op) { for (const id in op.d) { const i = S.idx[id]; if (i !== undefined) S.V[i] = S.V[i].map((c, k) => c + op.d[id][k]); } return true; }
+function replay() {
+  const S = freshState(ED.B), keep = [];
+  for (const op of ED.ops) {
+    if (op.op === 'move') { applyMove(S, op); keep.push(op); continue; }
+    const made = applyCut(S, op); if (!made) continue; keep.push(op);
+    op._made = made;
+    if (op.mirror_of !== undefined) { const src = ED.ops[op.mirror_of]; if (src && src._made && src._made.length === made.length)
+      made.forEach((id, k) => { const a = S.idx[id], b = S.idx[src._made[k]]; S.mirror[a] = b; S.mirror[b] = a; }); }
+  }
+  ED.S = S;
+  const n = S.V.length, sl = ED.sel;
+  if (sl && (sl.kind === 'v' ? sl.i >= n : sl.a >= n || sl.b >= n || (!S.F.some(f => edgeIn(f, sl.a, sl.b) >= 0)))) ED.sel = null;
+  return keep.length === ED.ops.length;
+}
+// ---- drawing
+function buildEditor() {
+  const group = new THREE.Group(); scene.add(group);
+  const solidM = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
+  const lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color: 0x3a2a1c, transparent: true, opacity: .55}));
+  const dots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({color: 0x1f2024, size: 5, sizeAttenuation: false}));
+  const ovL = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({vertexColors: true, depthTest: false}));
+  const ovP = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size: 11, sizeAttenuation: false, vertexColors: true, depthTest: false}));
+  ovL.renderOrder = ovP.renderOrder = 2; group.add(solidM, lines, dots, ovL, ovP);
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; const v = new THREE.Vector3();
+  ED.B.d.V.forEach(p => { m2v(p[0], p[1], p[2], v); [v.x, v.y, v.z].forEach((c, k) => { mn[k] = Math.min(mn[k], c); mx[k] = Math.max(mx[k], c); }); });
+  group.position.set(-(mn[0] + mx[0]) / 2, -mn[1], TARGET.z - (mn[2] + mx[2]) / 2);
+  return {group, solid: solidM, lines, dots, ovL, ovP};
+}
+const tv = new THREE.Vector3();
+function setPos(geo, list) { const a = new Float32Array(list.length * 3); list.forEach((p, k) => { m2v(p[0], p[1], p[2], tv); a[k * 3] = tv.x; a[k * 3 + 1] = tv.y; a[k * 3 + 2] = tv.z; });
+  geo.setAttribute('position', new THREE.BufferAttribute(a, 3)); geo.computeBoundingSphere(); }
+function edgesOf(S) { const seen = new Set(), out = []; S.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length], key = a < b ? a + '_' + b : b + '_' + a; if (!seen.has(key)) { seen.add(key); out.push([a, b]); } })); return out; }
+function refresh() {
+  const S = ED.S, tp = [], cols = []; ED.triFace = [];
+  S.F.forEach((f, fi) => { const c = ED.B.pal[S.FC[fi]] || ED.B.pal.orange || new THREE.Color(0xd9853a);
+    for (let k = 1; k + 1 < f.length; k++) { tp.push(S.V[f[0]], S.V[f[k]], S.V[f[k + 1]]); ED.triFace.push(fi); for (let r = 0; r < 3; r++) cols.push(c.r, c.g, c.b); } });
+  setPos(E.solid.geometry, tp); E.solid.geometry.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); E.solid.geometry.computeVertexNormals();
+  ED.edges = edgesOf(S);
+  setPos(E.lines.geometry, ED.edges.flatMap(([a, b]) => [S.V[a], S.V[b]]));
+  setPos(E.dots.geometry, S.V);
+  overlay();
+}
+const YEL = [1, .78, .3], DIM = [.62, .5, .3], KN = [.35, .85, .55], BAD = [.95, .35, .3];
+function overlay() {
+  const S = ED.S, P = [], PC = [], L = [], LC = [];
+  const pt = (p, c) => { P.push(p); PC.push(...c); }, ln = (a, b, c) => { L.push(a, b); LC.push(...c, ...c); };
+  const sel = ED.sel;
+  if (sel) {
+    const mir = ED.mirrorOn ? selMirror(sel) : null;
+    if (sel.kind === 'v') { pt(S.V[sel.i], YEL); if (mir) pt(S.V[mir.i], DIM); }
+    else { ln(S.V[sel.a], S.V[sel.b], YEL); pt(S.V[sel.a], YEL); pt(S.V[sel.b], YEL); if (mir) { ln(S.V[mir.a], S.V[mir.b], DIM); } }
+  }
+  if (K) {
+    const ps = K.pts.map(kpPos);
+    ps.forEach((p, k) => { pt(p, KN); if (k) ln(ps[k - 1], p, KN); });
+    if (K.hover) { const hp = K.hover.pos; ln(ps[ps.length - 1], hp, K.hover.ok ? KN : BAD); pt(hp, K.hover.ok ? KN : BAD); }
+  } else if (HOV) pt(HOV.pos, [.85, .85, .85]);
+  setPos(E.ovP.geometry, P); E.ovP.geometry.setAttribute('color', new THREE.Float32BufferAttribute(PC, 3));
+  setPos(E.ovL.geometry, L); E.ovL.geometry.setAttribute('color', new THREE.Float32BufferAttribute(LC, 3));
+}
+let K = null, HOV = null;
+const storeKey = () => 'sniper-mesh-edits:' + (ED && ED.B.d.build_id || 'mesh');
 function startEditor() {
   if (ED) return Promise.resolve();
-  return loadMeshData().then(D => {
-    ED = {D, sel: -1, mirrorOn: true, undo: []}; E = buildEditor(D); E.group.visible = meshMode;
+  return loadMeshData().then(B => {
+    ED = {B, ops: [], groups: [], sel: null, mirrorOn: true}; E = buildEditor(); E.group.visible = meshMode;
     try { const saved = JSON.parse(localStorage.getItem(storeKey()) || 'null');
-      if (saved && saved.edits) D.ids.forEach((id, i) => { const o = saved.edits[id]; if (o) E.cur[i] = D.base[i].map((b, k) => b + o[k]); }); } catch (e) {}
-    E.refresh(); display(); meshUI();
+      if (saved && saved.ops) { ED.ops = saved.ops; ED.groups = saved.ops.map(() => 1); }
+      else if (saved && saved.edits) { ED.ops = Object.keys(saved.edits).map(id => ({op: 'move', d: {[id]: saved.edits[id]}})); ED.groups = [ED.ops.length]; } } catch (e) {}
+    replay(); refresh(); display(); meshUI();
   });
 }
-function editsObj() {
-  const D = ED.D, out = {};
-  E.cur.forEach((p, i) => { const o = p.map((c, k) => +(c - D.base[i][k]).toFixed(2)); if (o.some(x => x !== 0)) out[D.ids[i]] = o; });
-  return {mesh_build: D.d.build_id || null, units: 'cm', frame: D.d.frame, edits: out};
+function exportObj() { return {mesh_build: ED.B.d.build_id || null, units: 'cm', frame: ED.B.d.frame,
+  note: 'Replay ops in order on the build. move: add d[id] to that vertex. cut: split the face that holds all pts from the first to the last point (edge points split that edge in every face that has it); new vertices are named n1, n2, ... in creation order.',
+  ops: ED.ops.map(o => { const c = Object.assign({}, o); delete c._made; return c; })}; }
+function commit(ops) {           // one undo step
+  const n0 = ED.ops.length; ED.ops.push(...ops);
+  const ok = replay();
+  if (!ok) { ED.ops.length = n0; replay(); return false; }
+  ED.groups.push(ops.length); refresh(); meshUI(); return true;
+}
+function undo() { const g = ED && ED.groups.pop(); if (!g) return; ED.ops.length -= g; K = null; replay(); refresh(); meshUI(); }
+function selMirror(sel) {
+  const m = ED.S.mirror;
+  if (sel.kind === 'v') return m[sel.i] >= 0 ? {kind: 'v', i: m[sel.i]} : null;
+  const a = m[sel.a] >= 0 ? m[sel.a] : sel.a, b = m[sel.b] >= 0 ? m[sel.b] : sel.b;
+  return (a === sel.a && b === sel.b) || (a === sel.b && b === sel.a) ? null : {kind: 'e', a, b};
 }
 function meshUI() {
   if (!ED) return;
-  const s = ED.sel, D = ED.D;
-  if (s < 0) $('selInfo').textContent = 'Click a vertex in the viewport.';
-  else { const o = E.cur[s].map((c, k) => ((c - D.base[s][k]) * 10).toFixed(0));
-    $('selInfo').textContent = D.ids[s] + (ED.mirrorOn && D.mirror[s] >= 0 ? '  (+ mirror ' + D.ids[D.mirror[s]] + ')' : '') + '\noffset mm  fwd ' + o[0] + '  up ' + o[1] + '  right ' + o[2]; }
-  const n = Object.keys(editsObj().edits).length;
-  $('editInfo').textContent = n ? n + ' vertices moved' : 'No vertices moved.';
-  $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.undo.length;
-  try { localStorage.setItem(storeKey(), JSON.stringify(editsObj())); } catch (e) {}
+  const S = ED.S, s = ED.sel, id = i => S.ids[i];
+  const off = i => { const b = ED.B.d.V[i]; if (!b) return ''; const o = S.V[i].map((c, k) => ((c - b[k]) * 10).toFixed(0)); return '\noffset mm  fwd ' + o[0] + '  up ' + o[1] + '  right ' + o[2]; };
+  if (!s) $('selInfo').textContent = 'Click a vertex or an edge in the viewport.';
+  else { const m = ED.mirrorOn ? selMirror(s) : null;
+    $('selInfo').textContent = s.kind === 'v' ? id(s.i) + (m ? '  (+ mirror ' + id(m.i) + ')' : '') + off(s.i)
+      : 'edge ' + id(s.a) + ' – ' + id(s.b) + (m ? '  (+ mirror)' : ''); }
+  const moves = ED.ops.filter(o => o.op === 'move').length, cuts = ED.ops.filter(o => o.op === 'cut').length;
+  $('editInfo').textContent = moves || cuts ? moves + ' moves, ' + cuts + ' cuts · ' + S.V.length + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
+  $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.groups.length;
+  $('knifeInfo').textContent = K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
+  try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
 }
 function setMeshMode(on) {
   meshMode = on;
@@ -414,40 +496,100 @@ function setMeshMode(on) {
   $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('model').hidden = on;
   if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
   if (box) box.visible = !on;
-  if (on) { $('hud').textContent = 'Click a vertex, then arrow keys move it (Shift = 5 mm). Ctrl+Z undoes.'; $('load').style.display = ED ? 'none' : ''; }
+  if (on) { $('hud').textContent = 'Click a vertex or edge, arrows move it (Shift = 5 mm). Ctrl+click starts a cut. Ctrl+Z undoes.'; $('load').style.display = ED ? 'none' : ''; }
   else if (M) $('hud').textContent = 'Rig version ' + M.note.slice(4) + '   Drag to orbit, right-drag to pan, wheel to zoom';
   (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
     .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
 }
 for (const b of $('tabs').children) b.onclick = () => setMeshMode(b.dataset.m === 'mesh');
-// picking: a click (not a drag) selects the nearest visible vertex within 14 px
+// ---- picking: nearest visible vertex (10 px), else edge (8 px), else the face under the cursor
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), wv = new THREE.Vector3(), sv = new THREE.Vector3();
+function toWorld(p) { m2v(p[0], p[1], p[2], wv); return E.group.localToWorld(wv.clone()); }
+function toScreen(w, r) { sv.copy(w).project(cam); return [(sv.x + 1) / 2 * r.width, (1 - sv.y) / 2 * r.height, sv.z]; }
+function visible(w) {
+  if (!solid) return true;
+  let o, dir;
+  if (cam.isOrthographicCamera) { dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); o = w.clone().addScaledVector(dir, -5); }
+  else o = cam.getWorldPosition(new THREE.Vector3());
+  dir = w.clone().sub(o); const dist = dir.length(); ray.set(o, dir.normalize()); ray.far = dist;
+  const hit = ray.intersectObject(E.solid, false)[0];
+  return !hit || hit.distance > dist - 0.004;
+}
+function pickAt(px, py, r) {
+  const S = ED.S; E.group.updateMatrixWorld(true);
+  const scr = S.V.map(p => toScreen(toWorld(p), r));
+  let best = null;
+  scr.forEach((s, i) => { const d = Math.hypot(s[0] - px, s[1] - py); if (d < 10 && s[2] < 1 && (!best || d < best[0])) best = [d, i]; });
+  if (best && visible(toWorld(S.V[best[1]]))) return {kind: 'v', i: best[1], pos: S.V[best[1]]};
+  let be = null;
+  for (const [a, b] of ED.edges) {
+    const A = scr[a], Bs = scr[b], dx = Bs[0] - A[0], dy = Bs[1] - A[1], L2 = dx * dx + dy * dy; if (L2 < 1) continue;
+    const t = Math.max(0, Math.min(1, ((px - A[0]) * dx + (py - A[1]) * dy) / L2)), d = Math.hypot(A[0] + t * dx - px, A[1] + t * dy - py);
+    if (d < 8 && t > .04 && t < .96 && (!be || d < be[0])) be = [d, a, b, t];
+  }
+  if (be) { const [, a, b, t] = be, pos = S.V[a].map((c, k) => c + (S.V[b][k] - c) * t);
+    if (visible(toWorld(pos))) return {kind: 'e', a, b, t, pos}; }
+  const rr = renderer.domElement.getBoundingClientRect();
+  ndc.set(px / rr.width * 2 - 1, -(py / rr.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity;
+  const hit = ray.intersectObject(E.solid, false)[0];
+  if (hit) return {kind: 'f', f: ED.triFace[hit.faceIndex], pos: v2m(E.group.worldToLocal(hit.point.clone()))};
+  return null;
+}
+// ---- knife
+function kpPos(p) { return p.pos; }
+function kFaces(p) { const S = ED.S; return p.kind === 'v' ? facesWithV(S, p.i) : p.kind === 'e' ? facesWithE(S, p.a, p.b) : [p.f]; }
+function kAllowed() { const last = K.pts[K.pts.length - 1]; return kFaces(last); }
+function kOk(p) { if (!p) return false; const al = kAllowed(); return kFaces(p).some(f => al.includes(f)) && !(p.kind === 'v' && K.pts.some(q => q.kind === 'v' && q.i === p.i)); }
+function kRef(p) { const id = i => ED.S.ids[i];
+  if (p.kind === 'v') return {v: id(p.i)};
+  if (p.kind === 'e') return {e: [id(p.a), id(p.b)], t: +p.t.toFixed(4)};
+  return {f: ED.S.F[p.f].map(id), p: p.pos.map(c => +c.toFixed(3))}; }
+function kMirrorRef(ref) {
+  const S = ED.S, mi = id => { const i = S.idx[id], j = S.mirror[i]; return j >= 0 ? S.ids[j] : null; };
+  if (ref.v) { const m = mi(ref.v); return m ? {v: m} : null; }
+  if (ref.e) { const a = mi(ref.e[0]), b = mi(ref.e[1]); return a && b ? {e: [a, b], t: ref.t} : null; }
+  const f = ref.f.map(mi); return f.every(x => x) ? {f, p: [ref.p[0], ref.p[1], -ref.p[2]]} : null;
+}
+function kClick(p) {
+  if (!K) { if (p && p.kind !== 'f') { K = {pts: [p]}; ED.sel = null; } overlay(); meshUI(); return; }
+  if (!kOk(p)) return;
+  if (p.kind === 'f') { K.pts.push(p); overlay(); meshUI(); return; }
+  // the chain since the last edge / vertex point is one face split
+  K.pts.push(p);
+  const refs = K.pts.map(kRef), op = {op: 'cut', pts: refs}, ops = [op];
+  if (ED.mirrorOn) {
+    const mr = refs.map(kMirrorRef), onMid = K.pts.some(q => Math.abs(q.pos[2]) < 0.01);
+    if (!onMid && mr.every(x => x)) ops.push({op: 'cut', pts: mr, mirror_of: ED.ops.length});
+  }
+  K = null;
+  if (!commit(ops) && ops.length > 1 && !commit([op])) flash('That cut is not possible.');
+  overlay(); meshUI();
+}
+function flash(msg) { $('knifeInfo').textContent = msg; setTimeout(() => meshUI(), 1600); }
 let down = null;
-renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!meshMode || !E || e.buttons) return;
+  const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r);
+  if (K) {
+    if (p) K.hover = {pos: p.pos, ok: kOk(p)};
+    else { // nothing under the cursor: follow it at the depth of the last point
+      const last = toWorld(K.pts[K.pts.length - 1].pos); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, cam); const n = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, last), q = new THREE.Vector3();
+      K.hover = ray.ray.intersectPlane(pl, q) ? {pos: v2m(E.group.worldToLocal(q)), ok: false} : null; }
+    HOV = null;
+  } else HOV = p && (e.ctrlKey || e.metaKey) && p.kind !== 'f' ? p : null;
+  overlay();
+});
 renderer.domElement.addEventListener('pointerup', e => {
   if (!meshMode || !E || !down || e.button !== 0) return;
   if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
-  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
-  const cands = [];
-  E.group.updateMatrixWorld(true);
-  E.cur.forEach((p, i) => { m2v(...p, wv); E.group.localToWorld(wv); sv.copy(wv).project(cam);
-    const d = Math.hypot((sv.x + 1) / 2 * r.width - px, (1 - sv.y) / 2 * r.height - py); if (d < 14 && sv.z < 1) cands.push([d, i, wv.clone()]); });
-  cands.sort((a, b) => a[0] - b[0]);
-  const camPos = cam.isOrthographicCamera ? null : cam.getWorldPosition(new THREE.Vector3());
-  let pick = -1;
-  for (const [, i, w] of cands) {
-    if (!solid) { pick = i; break; }
-    // visible if nothing solid sits between the camera and the vertex
-    let o, dir;
-    if (camPos) { o = camPos; dir = w.clone().sub(o); }
-    else { dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); o = w.clone().addScaledVector(dir, -5); dir = w.clone().sub(o); }
-    const dist = dir.length(); ray.set(o, dir.normalize()); ray.far = dist;
-    const hit = ray.intersectObject(E.solid, false)[0];
-    if (!hit || hit.distance > dist - 0.004) { pick = i; break; }
-  }
-  ED.sel = pick; E.refresh(); meshUI();
+  const r = renderer.domElement.getBoundingClientRect(), p = pickAt(e.clientX - r.left, e.clientY - r.top, r);
+  if (K || e.ctrlKey || e.metaKey) { kClick(p); return; }
+  ED.sel = !p || p.kind === 'f' ? null : p.kind === 'v' ? {kind: 'v', i: p.i} : {kind: 'e', a: p.a, b: p.b};
+  overlay(); meshUI();
 });
-// arrow keys: move along the world axis closest to the screen's right / up
+// ---- arrow keys: move along the world axis closest to the screen's right / up
 const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 function screenAxis(dirV, skip) {
   let best = -1, bd = 0;
@@ -455,40 +597,38 @@ function screenAxis(dirV, skip) {
   return [best, Math.sign(bd)];
 }
 function moveSel(h, vv, step) {
-  const s = ED.sel; if (s < 0) return;
+  const s = ED.sel; if (!s) return;
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
   const [hx, hs] = screenAxis(right, -1), [vx, vs] = screenAxis(up, hx);
   const dV = new THREE.Vector3(); if (h) dV.setComponent(hx, h * hs * step); if (vv) dV.setComponent(vx, vv * vs * step);
-  const dm = [dV.z * 100, dV.y * 100, -dV.x * 100];          // viewer m -> mesh cm
-  const mi = ED.mirrorOn ? ED.D.mirror[s] : -1, rec = [[s, E.cur[s].slice()]];
-  if (mi >= 0) rec.push([mi, E.cur[mi].slice()]);
-  ED.undo.push(rec); if (ED.undo.length > 500) ED.undo.shift();
-  E.cur[s] = E.cur[s].map((c, k) => c + dm[k]);
-  if (mi >= 0) E.cur[mi] = E.cur[mi].map((c, k) => c + (k === 2 ? -dm[k] : dm[k]));
-  E.refresh(); meshUI();
+  const dm = v2m(dV).map(c => +c.toFixed(3)), S = ED.S, d = {};
+  const vs_ = s.kind === 'v' ? [s.i] : [s.a, s.b];
+  vs_.forEach(i => d[S.ids[i]] = dm);
+  if (ED.mirrorOn) vs_.forEach(i => { const j = S.mirror[i]; if (j >= 0 && !vs_.includes(j)) d[S.ids[j]] = [dm[0], dm[1], -dm[2]]; });
+  commit([{op: 'move', d}]);
+  overlay();
 }
-function undo() { const rec = ED && ED.undo.pop(); if (!rec) return; rec.forEach(([i, p]) => E.cur[i] = p); E.refresh(); meshUI(); }
 window.addEventListener('keydown', e => {
   if (!meshMode || !ED) return;
   const tag = (e.target && e.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
-  if (e.key === 'Escape') { ED.sel = -1; E.refresh(); meshUI(); return; }
+  if (e.key === 'Escape') { if (K) K = null; else ED.sel = null; overlay(); meshUI(); return; }
+  if (e.key === 'Backspace' && K) { e.preventDefault(); K.pts.pop(); if (!K.pts.length) K = null; overlay(); meshUI(); return; }
   const k = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key];
-  if (!k || ED.sel < 0) return;
+  if (!k || !ED.sel || K) return;
   e.preventDefault(); moveSel(k[0], k[1], e.shiftKey ? .005 : .001);
 });
-$('bMirror').onclick = () => { ED.mirrorOn = !ED.mirrorOn; E.refresh(); meshUI(); };
+window.addEventListener('keyup', e => { if (HOV && !(e.ctrlKey || e.metaKey)) { HOV = null; if (E) overlay(); } });
+$('bMirror').onclick = () => { ED.mirrorOn = !ED.mirrorOn; overlay(); meshUI(); };
 $('bUndo').onclick = undo;
-$('bReset').onclick = () => { const rec = []; E.cur.forEach((p, i) => { if (p.some((c, k) => c !== ED.D.base[i][k])) rec.push([i, p.slice()]); });
-  if (!rec.length) return; ED.undo.push(rec); E.cur.forEach((p, i) => E.cur[i] = ED.D.base[i].slice()); E.refresh(); meshUI(); };
+$('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; replay(); refresh(); meshUI(); };
 $('bCopy').onclick = () => {
-  const txt = JSON.stringify(editsObj(), null, 1), ta = $('editOut'); ta.value = txt; ta.hidden = false; ta.select();
+  const txt = JSON.stringify(exportObj(), null, 1), ta = $('editOut'); ta.value = txt; ta.hidden = false; ta.select();
   const done = () => { ta.blur(); $('bCopy').textContent = 'Copied'; setTimeout(() => $('bCopy').textContent = 'Copy edits', 1500); };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) {} });
   else { try { document.execCommand('copy'); done(); } catch (e) {} }
 };
-
 setView('free'); pickModel();
 }
 </script>

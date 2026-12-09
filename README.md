@@ -10,10 +10,12 @@ three.js included, is in `web/`.
 
 - **Animate**: the rigged cat from the rigging stage, playing the walk and the box hesitation. Orbit, side / front /
   top views, solid / wire / skeleton display, reference images behind the model.
-- **Mesh edit**: the model stage's raw mesh. Left-drag orbits, right-drag pans, the wheel zooms. Click a vertex, then the
+- **Mesh edit**: the model stage's raw mesh. Left-drag orbits, right-drag pans, the wheel zooms. Click a vertex or edge, then the
   arrow keys move it 1 mm (5 mm with Shift) along the view's left/right and up/down. Mirror left/right is on by
-  default. Ctrl+Z undoes, Esc deselects. Edits are kept in the browser and **Copy edits** gives them as JSON offsets
-  (cm, keyed by ring and point, e.g. `ring:ear_front#2`) for the model stage to bake into its build.
+  default. Knife: Ctrl+click a vertex or edge, click bend points inside the face, finish on an edge or vertex of that
+  face to split it (mirrored too). Ctrl+Z undoes, Esc cancels / deselects. Edits are kept in the browser as a log of
+  moves and cuts keyed by ring and point (e.g. `ring:ear_front#2`; new vertices are `n1`, `n2`, ...); **Copy edits**
+  gives the log as JSON for the model stage to replay in its build.
 
 ## Data flow (run by hand)
 
