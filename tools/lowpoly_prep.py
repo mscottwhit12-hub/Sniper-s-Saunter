@@ -11,7 +11,7 @@ into a real low-poly mesh: few large flat faces, one flat colour per face, like 
   4. each low-poly face takes the region of the source surface it covers (area vote; eyes and nose win at 35 %)
 Writes tools/ref/lowpoly/tripo_cat.npz  v, f, pid (= arange: welded, no UVs), lab (per face), fc (per-face sRGB)
   SNIPER_CAT=lowpoly python3 tools/lowpoly_prep.py path/to/low-poly-sniper.glb [target_faces]
-Then (all with SNIPER_CAT=lowpoly; Assets/Sniper/Data/LowPoly starts as a copy of the Tripo cat's skeleton.json + walk.json):
+Then (all with SNIPER_CAT=lowpoly; data/LowPoly starts as a copy of the Tripo cat's skeleton.json + walk.json):
   python3 tools/fit_tripo.py && python3 tools/build_tripo_mesh.py && python3 tools/build_bones.py && python3 tools/walk.py
 """
 import sys, os, tempfile, shutil, colorsys

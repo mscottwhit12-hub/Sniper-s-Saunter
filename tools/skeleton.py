@@ -1,4 +1,4 @@
-"""Sniper's skeleton + body volumes -> Assets/Sniper/Data/skeleton.json (single source of truth).
+"""Sniper's skeleton + body volumes -> data/skeleton.json (single source of truth).
 
 Metres, cat faces +Z, +Y up, +X = cat's right. Rest pose from a domestic cat skeleton:
 lumbar spine arched (highest around L3-L4), withers at T1-T2, elbow at the bottom of the
@@ -312,6 +312,6 @@ out = dict(
     old_bones=OLD_BONES, retarget=RETARGET, joints=JOINTS,
     joint_list=[dict(bone=k, type=v["type"], min=v["min"], max=v["max"]) for k, v in JOINTS.items()],
 )
-path = os.path.join(os.path.dirname(__file__), "..", "Assets", "Sniper", "Data", "skeleton.json")
+path = os.path.join(os.path.dirname(__file__), "..", "data", "skeleton.json")
 with open(path, "w") as f: json.dump(out, f, indent=1)
 print(len(bones), "bones,", len(prims), "prims ->", os.path.normpath(path))

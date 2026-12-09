@@ -1,6 +1,6 @@
 """Sniper's skeleton mesh for the in-game skeleton view: the reference cat skeleton (tools/ref, "Feline Skeleton Dec"
 by westerly, CC-BY-4.0) placed in Sniper's rest pose, every bone riding rigidly on its rig bone.
-Writes Assets/Sniper/Data/SniperBones.bytes (same SNPR format as SniperMesh.bytes) and reports where bones poke
+Writes data/SniperBones.bytes (same SNPR format as SniperMesh.bytes) and reports where bones poke
 through the fur.   Run after skeleton.py:  python3 tools/build_bones.py
 """
 import os, sys, json, math, struct, importlib.util

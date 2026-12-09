@@ -1,4 +1,4 @@
-"""Designs Sniper's straight-line walk and writes Assets/Sniper/Data/walk.json (the clip's keys).
+"""Designs Sniper's straight-line walk and writes data/walk.json (the clip's keys).
 Unity turns walk.json into the AnimationClip; the Edit Walk scene's Save button writes it back.
 
 Method: per key, body motion is set by hand-tuned phase curves (pelvis bob/roll/yaw, spine S-wave,

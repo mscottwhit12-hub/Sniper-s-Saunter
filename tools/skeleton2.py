@@ -18,14 +18,14 @@ bone's parent differs, e.g. the shoulder blades).
 
 The body is a stand-in ring mesh (8-sided rings at every bone joint, flat-shaded, ~1k triangles): every ring rides
 on the bone(s) at its joint, which is how the real model's ring vertex groups will be weighted.
-Writes Assets/Sniper/Data/Skel2/{skeleton.json, SniperMesh.bytes, hesitate.json, walk.json}.
+Writes data/Skel2/{skeleton.json, SniperMesh.bytes, hesitate.json, walk.json}.
 Then: SNIPER_CAT=skel2 python3 tools/build_linkage.py   (the X-ray skeleton)
 """
 import json, math, os, struct, copy
 import numpy as np
 import sniperlib as sl
 
-BASE = os.path.join(sl.ROOT, "Assets", "Sniper", "Data")
+BASE = os.path.join(sl.ROOT, "data")
 OUT = os.path.join(BASE, "Skel2"); os.makedirs(OUT, exist_ok=True)
 sk0 = json.load(open(os.path.join(BASE, "skeleton.json")))
 n0 = [b["name"] for b in sk0["bones"]]; i0 = {n: i for i, n in enumerate(n0)}

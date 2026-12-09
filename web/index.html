@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sniper Viewer</title>
+<meta name="claude:search" content="A 3D model viewer and simple mesh editor for a low-poly cat character and its skeleton. In mesh edit mode you click a vertex and nudge it with the arrow keys, mirrored left/right, then copy the edits. You orbit the model, switch between front, side and top views, toggle solid, wireframe and skeleton display, play and scrub animation clips such as a walk, and line the model up against reference images. It looks like a dark 3D editor with a viewport and a side panel, similar to Blender.">
+<style>
+/* VOICE: a quiet workshop tool, dark like a 3D editor, the cat is the only warm thing on screen.
+   IDEA: a modelling package's viewport with one properties panel beside it.
+   PICTURE: the cat itself, large, lit, on a grid.
+   COLOUR and TYPE: charcoal panels, ginger accent from Sniper's fur; Inter.
+   LAYOUT: viewport fills the window, 290px panel on the right; below 760px the panel stacks under it. */
+:root{color-scheme:dark;--bg:#1c1d20;--panel:#26282c;--line:#383b41;--ink:#e6e6e3;--mute:#9a9ea6;--acc:#e3893a;--acc2:#3a2a1c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:44px minmax(0,1fr);height:100%}
+header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:15px;font-weight:600;margin:0;white-space:nowrap}
+header select{margin-left:auto;max-width:220px}
+#view{position:relative;background:#2b2d31}
+#view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+#hud{position:absolute;left:12px;bottom:10px;color:var(--mute);font-size:12px;pointer-events:none}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:6px 14px 20px}
+h2{font-size:12px;font-weight:600;color:var(--mute);margin:16px 0 8px;letter-spacing:.02em}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.seg3{grid-template-columns:repeat(3,minmax(0,1fr))}
+button,select{font:inherit;color:var(--ink);background:#33363b;border:1px solid var(--line);border-radius:6px;min-height:34px;padding:0 10px;cursor:pointer}
+button:hover{background:#3b3e44}
+button:disabled{opacity:.45;cursor:default}
+button.on{background:var(--acc2);border-color:var(--acc);color:#ffd9b5}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+label{display:block;color:var(--mute);font-size:12px;margin:8px 0 2px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.time{font-variant-numeric:tabular-nums;color:var(--mute);font-size:12px;margin-left:auto;white-space:nowrap}
+.note{color:var(--mute);font-size:12px;margin-top:6px}
+.tabs{display:flex;gap:4px}
+.tabs button{min-height:30px}
+.kv{white-space:pre-line;font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-height:34px;word-break:break-all}
+textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;margin-top:6px}
+@media(max-width:760px){
+  html,body{overflow:auto}
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:44px 62vh auto;height:auto}
+  aside{border-left:0;border-top:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button></div><select id="model" aria-label="Model"></select></header>
+  <div id="view"><div id="load">Loading model…</div><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
+  <aside>
+    <h2>View</h2>
+    <div class="seg" id="views">
+      <button data-v="free" class="on">Free</button><button data-v="side">Side</button><button data-v="front">Front</button><button data-v="top">Top</button>
+    </div>
+    <h2>Display</h2>
+    <div class="seg seg3">
+      <button id="bSolid" class="on">Solid</button><button id="bWire">Wire</button><button id="bSkel">Skeleton</button>
+    </div>
+    <div id="animPanel">
+    <h2>Clip</h2>
+    <select id="clip" aria-label="Clip" style="width:100%"><option value="-1">Rest pose</option></select>
+    <div class="row" style="margin-top:8px">
+      <button id="play" style="min-width:76px">Play</button>
+      <select id="speed" aria-label="Speed"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option></select>
+      <span class="time" id="time">0.00 / 0.00 s</span>
+    </div>
+    <label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="1000" value="0">
+    </div>
+    <div id="meshPanel" hidden>
+    <h2>Selected vertex</h2>
+    <div class="kv" id="selInfo">Click a vertex in the viewport.</div>
+    <p class="note">Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
+    <div class="row" style="margin-top:8px"><button id="bMirror" class="on">Mirror left/right</button><button id="bUndo">Undo</button></div>
+    <h2>Edits</h2>
+    <div class="kv" id="editInfo">No vertices moved.</div>
+    <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
+    <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
+    <p class="note" id="meshNote">Edits are offsets from the model build, in cm, keyed by ring and point. Hand them to the model thread to bake them into the build.</p>
+    </div>
+    <div id="refPanel">
+    <h2>Reference</h2>
+    <div class="row"><button id="bRef" class="on">Show in Side / Front / Top</button></div>
+    <label for="rOp">Opacity</label><input id="rOp" type="range" min="0" max="100" value="55">
+    <label for="rSz">Size</label><input id="rSz" type="range" min="50" max="200" value="100">
+    <label for="rX">Shift across</label><input id="rX" type="range" min="-100" max="100" value="0">
+    <label for="rY">Shift up</label><input id="rY" type="range" min="-100" max="100" value="0">
+    <p class="note">Side, front and top views show your target images behind the model. Use the sliders to line them up.</p>
+    </div>
+  </aside>
+</div>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+view.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b2d31);
+scene.add(new THREE.HemisphereLight(0xdfe6ee, 0x4a4036, 0.75));
+const sun = new THREE.DirectionalLight(0xfff1dd, 0.95); sun.position.set(-0.6, 1.2, 0.9); scene.add(sun);
+const grid = new THREE.GridHelper(2, 40, 0x55585e, 0x3a3d42); scene.add(grid);
+
+const persp = new THREE.PerspectiveCamera(35, 1, 0.01, 50); persp.position.set(-0.75, 0.42, 0.9);
+const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
+let cam = persp, mode = 'free';
+let clip = null, t = 0, playing = true;
+let E = null, meshMode = false;
+const ctl = new THREE.OrbitControls(persp, renderer.domElement); ctl.target.set(0, 0.17, 0.08); ctl.update();
+const octl = new THREE.OrbitControls(ortho, renderer.domElement); octl.enableRotate = false; octl.enabled = false;
+const TARGET = new THREE.Vector3(0, 0.17, 0.08);
+
+// --- reference backdrops (image faces right in side view)
+const REF = {side: 'refs/side.jpg', front: 'refs/front.jpg', top: 'refs/top_good.jpg'};
+// default fit: side image height 0.475 m spans the cat's 0.31 m ear height; centre chosen to put its feet on the grid
+const FIT = {side: {h: .475, a: 900 / 675, c: [.134, .185]}, front: {h: .36, a: 675 / 900, c: [0, .16]}, top: {h: .62, a: 675 / 900, c: [0, .08]}};
+const tex = {}, loader = new THREE.TextureLoader();
+for (const k in REF) loader.load(REF[k], t => { t.encoding = THREE.sRGBEncoding; tex[k] = t; placeRef(); });
+const refMat = new THREE.MeshBasicMaterial({transparent: true, opacity: .55, depthWrite: false});
+const refPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), refMat); refPlane.renderOrder = -1; refPlane.visible = false; scene.add(refPlane);
+let showRef = true;
+function placeRef() {
+  const f = FIT[mode], t = tex[mode];
+  refPlane.visible = showRef && !!f && !!t;
+  if (!refPlane.visible) return;
+  refMat.map = t; refMat.needsUpdate = true; refMat.opacity = $('rOp').value / 100;
+  const s = $('rSz').value / 100, h = f.h * s, w = h * f.a, dx = $('rX').value / 400, dy = $('rY').value / 400 + lift();
+  refPlane.scale.set(w, h, 1); refPlane.rotation.set(0, 0, 0);
+  if (mode === 'side') { refPlane.position.set(0.6, f.c[1] + dy, f.c[0] + dx); refPlane.rotation.y = -Math.PI / 2; }
+  if (mode === 'front') { refPlane.position.set(-(f.c[0] + dx), f.c[1] + dy, -0.6); }
+  if (mode === 'top') { refPlane.position.set(f.c[0] + dx, -0.05, f.c[1] + dy + .05); refPlane.rotation.x = -Math.PI / 2; refPlane.rotation.z = Math.PI; }
+}
+
+// --- views
+function lift() { return !meshMode && clip && clip.box ? clip.box.height : 0; }   // the hesitate clip stands on its box
+function setView(v) {
+  mode = v;
+  for (const b of $('views').children) b.classList.toggle('on', b.dataset.v === v);
+  ctl.enabled = v === 'free'; octl.enabled = v !== 'free';
+  cam = v === 'free' ? persp : ortho;
+  if (v !== 'free') {
+    const T = TARGET.clone(); T.y += lift();
+    if (v === 'side') { ortho.position.set(T.x - 2, T.y, T.z); ortho.up.set(0, 1, 0); }
+    if (v === 'front') { ortho.position.set(T.x, T.y, T.z + 2); ortho.up.set(0, 1, 0); }
+    if (v === 'top') { ortho.position.set(T.x, T.y + 2, T.z); ortho.up.set(0, 0, 1); }
+    ortho.zoom = 1; octl.target.copy(T); ortho.lookAt(T); octl.update();
+  }
+  grid.visible = v !== 'side' && v !== 'front';
+  resize(); placeRef();
+}
+for (const b of $('views').children) b.onclick = () => setView(b.dataset.v);
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  persp.aspect = w / h; persp.updateProjectionMatrix();
+  const half = 0.36; ortho.left = -half * w / h; ortho.right = half * w / h; ortho.top = half; ortho.bottom = -half; ortho.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize); ro.observe(view);
+
+// --- models: each one = {name, group, apply(clip, t), rest(), clips, wire, helper, solid}
+const MODELS = [
+  {key: 'rig', label: 'Sniper (rigging stage, latest)', load: loadRig},
+  {key: 'ring', label: 'Skeleton 2 ring cat (stand-in)', load: loadRing},
+];
+let M = null; const cache = {};
+$('model').innerHTML = MODELS.map((m, i) => '<option value="' + i + '">' + m.label + '</option>').join('');
+const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion(), qd = new THREE.Quaternion(), va = new THREE.Vector3();
+function frameAt(c, t) {
+  const n = c.frames.length ?? c.frames, f = t * c.fps;
+  let i0 = Math.floor(f), u = f - i0;
+  if (!c.loop && i0 >= n - 1) { i0 = n - 1; u = 0; }
+  return [i0 % n, c.loop ? (i0 + 1) % n : Math.min(i0 + 1, n - 1), u];
+}
+function wireOf(sm) {   // a wireframe twin that shares the skinned mesh's skeleton
+  const w = new THREE.SkinnedMesh(sm.geometry, new THREE.MeshBasicMaterial({color: 0xf0c49a, wireframe: true, transparent: true, opacity: .55}));
+  w.bind(sm.skeleton, sm.bindMatrix); w.frustumCulled = false; w.visible = false; return w;
+}
+function loadRig() {
+  return Promise.all([fetch('rig.json').then(r => r.json()).then(j => new Promise((ok, no) => new THREE.GLTFLoader().parse(Uint8Array.from(atob(j.glb), c => c.charCodeAt(0)).buffer, '', ok, no))), fetch('clips.json').then(r => r.json())])
+  .then(([g, C]) => {
+    const group = new THREE.Group(); group.add(g.scene); scene.add(group);
+    // paint comes from the rig file: vertex colours or per-part material colours; plain orange only if it has none
+    const parts = []; g.scene.traverse(o => { if (o.isSkinnedMesh) parts.push(o); });
+    const sm = parts[0];
+    for (const p of parts) {
+      p.frustumCulled = false; const old = p.material;
+      const painted = !!p.geometry.attributes.color, tinted = old && old.color && old.color.getHex() !== 0xffffff;
+      p.material = new THREE.MeshStandardMaterial(painted ? {vertexColors: true, flatShading: true, roughness: .85}
+        : {color: tinted ? old.color.clone() : new THREE.Color(0xd9853a).convertSRGBToLinear(), flatShading: true, roughness: .85});
+    }
+    const wire = wireOf(sm); sm.parent.add(wire);
+    const byName = {}; sm.skeleton.bones.forEach(b => byName[b.name] = b);
+    const bones = C.bones.map(n => byName[n]);
+    g.scene.updateMatrixWorld(true);
+    const restW = bones.map(b => b.getWorldQuaternion(new THREE.Quaternion()));
+    const restL = bones.map(b => b.quaternion.clone()), restP = bones.map(b => b.position.clone());
+    const parentW = bones.map(b => b.parent.getWorldQuaternion(new THREE.Quaternion()));   // for the root bone
+    const pIdx = bones.map(b => bones.indexOf(b.parent));
+    const hips = C.bones.indexOf('Hips'), hipsParentInv = bones[hips].parent.matrixWorld.clone().invert();
+    const helper = new THREE.SkeletonHelper(g.scene); helper.material.depthTest = false; helper.visible = false; scene.add(helper);
+    const D = bones.map(() => new THREE.Quaternion());
+    return {group, mesh: sm, parts, wire, helper, clips: C.clips.map(c => Object.assign(c, {nb: bones.length})), note: 'rig ' + C.contract_version,
+      rest() { bones.forEach((b, k) => { b.quaternion.copy(restL[k]); b.position.copy(restP[k]); }); },
+      apply(c, t) {
+        const [i0, i1, u] = frameAt(c, t), A = c.frames[i0], B = c.frames[i1];
+        for (let k = 0; k < bones.length; k++) { qa.fromArray(A, k * 4); qb.fromArray(B, k * 4); D[k].copy(qa).slerp(qb, u); }
+        for (let k = 0; k < bones.length; k++) {     // local = (delta(parent) restWorld(parent))^-1 delta restWorld
+          const p = pIdx[k];
+          if (p < 0) qc.copy(parentW[k]); else qc.copy(D[p]).multiply(restW[p]);
+          qd.copy(D[k]).multiply(restW[k]); bones[k].quaternion.copy(qc.invert()).multiply(qd);
+        }
+        const H0 = c.hips[i0], H1 = c.hips[i1];
+        va.set(H0[0] + (H1[0] - H0[0]) * u, H0[1] + (H1[1] - H0[1]) * u, H0[2] + (H1[2] - H0[2]) * u).applyMatrix4(hipsParentInv);
+        bones[hips].position.copy(va);
+      }};
+  });
+}
+function loadRing() {
+  return fetch('cat.json').then(r => r.json()).then(d => {
+    const group = new THREE.Group(); group.scale.x = -1; scene.add(group);   // Unity's left-handed frame: mirror x
+    const bones = d.bones.map(b => { const o = new THREE.Bone(); o.name = b.n; o.position.fromArray(b.o); return o; });
+    d.bones.forEach((b, i) => (b.p >= 0 ? bones[b.p] : group).add(bones[i]));
+    const rest = bones.map(b => b.position.clone());
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(d.v, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(d.c.map(x => Math.pow(x / 255, 2.2)), 3));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(d.bi, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(d.bw, 4));
+    g.computeVertexNormals();
+    const sm = new THREE.SkinnedMesh(g, new THREE.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .85}));
+    sm.frustumCulled = false; group.add(sm); scene.updateMatrixWorld(true); sm.bind(new THREE.Skeleton(bones)); sm.add(bones[0]);
+    const wire = wireOf(sm); group.add(wire);
+    const helper = new THREE.SkeletonHelper(bones[0]); helper.material.depthTest = false; helper.visible = false; scene.add(helper);
+    return {group, mesh: sm, wire, helper, clips: d.clips, note: 'stand-in',
+      rest() { bones.forEach((b, k) => { b.quaternion.identity(); b.position.copy(rest[k]); }); },
+      apply(c, t) {
+        const [i0, i1, u] = frameAt({frames: c.frames, fps: c.fps, loop: c.loop}, t), A = c.q[i0], B = c.q[i1];
+        for (let k = 0; k < bones.length; k++) {
+          qa.fromArray(A, k * 4); qb.fromArray(B, k * 4); bones[k].quaternion.copy(qa).slerp(qb, u);
+          const P = c.p[k];
+          if (P) bones[k].position.set(P[i0 * 3] + (P[i1 * 3] - P[i0 * 3]) * u, P[i0 * 3 + 1] + (P[i1 * 3 + 1] - P[i0 * 3 + 1]) * u, P[i0 * 3 + 2] + (P[i1 * 3 + 2] - P[i0 * 3 + 2]) * u);
+          else bones[k].position.copy(rest[k]);
+        }
+      }};
+  });
+}
+function pickModel() {
+  const def = MODELS[+$('model').value];
+  for (const k in cache) cache[k].then(m => { m.group.visible = false; m.helper.visible = false; });
+  if (!cache[def.key]) cache[def.key] = def.load();
+  $('load') && ($('load').style.display = '');
+  cache[def.key].then(m => {
+    M = m; m.group.visible = true;
+    $('hud').textContent = (m.note.startsWith('rig') ? 'Rig version ' + m.note.slice(4) + '   ' : '') + 'Drag to orbit, right-drag to pan, wheel to zoom';
+    $('clip').innerHTML = '<option value="-1">Rest pose</option>' + m.clips.map((c, i) => '<option value="' + i + '">' + c.label + ' (' + c.len.toFixed(2) + ' s)</option>').join('');
+    $('clip').value = 0; $('load').style.display = 'none'; display(); pickClip();
+  }).catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the model: ' + e.message; });
+}
+$('model').onchange = pickModel;
+
+// --- display toggles
+let solid = true, wireOn = false, skelOn = false;
+function display() {
+  $('bSolid').classList.toggle('on', solid); $('bWire').classList.toggle('on', wireOn); $('bSkel').classList.toggle('on', skelOn && !meshMode);
+  $('bSkel').disabled = meshMode;
+  if (meshMode) { if (E) { E.solid.visible = solid; E.lines.visible = wireOn || !solid; } return; }
+  if (!M) return;
+  M.wire.visible = wireOn || !solid && !skelOn; M.helper.visible = skelOn;
+  for (const m of M.parts || [M.mesh]) { m.visible = solid; const mt = m.material; mt.transparent = skelOn && solid; mt.opacity = skelOn && solid ? .45 : 1; mt.needsUpdate = true; }
+}
+$('bSolid').onclick = () => { solid = !solid; display(); };
+$('bWire').onclick = () => { wireOn = !wireOn; display(); };
+$('bSkel').onclick = () => { skelOn = !skelOn; display(); };
+$('bRef').onclick = () => { showRef = !showRef; $('bRef').classList.toggle('on', showRef); placeRef(); };
+for (const id of ['rOp', 'rSz', 'rX', 'rY']) $(id).oninput = placeRef;
+
+// --- clips
+let box = null;
+function pickClip() {
+  if (!M) return;
+  const i = +$('clip').value; clip = i >= 0 ? M.clips[i] : null; t = 0;
+  if (box) { scene.remove(box); box = null; }
+  M.group.position.y = 0;
+  if (clip && clip.box) {
+    const b = clip.box;
+    box = new THREE.Mesh(new THREE.BoxGeometry(b.width, b.height, b.length), new THREE.MeshStandardMaterial({color: new THREE.Color(0x8a7a68).convertSRGBToLinear(), roughness: .95, flatShading: true}));
+    box.position.set(0, b.height / 2, b.edge_z - b.length / 2); scene.add(box); M.group.position.y = b.height;
+  }
+  if (!clip) M.rest();
+  playing = !!clip; $('play').textContent = playing ? 'Pause' : 'Play';
+  const dy = lift() - (ctl.target.y - TARGET.y); ctl.target.y += dy; persp.position.y += dy; ctl.update(); setView(mode);
+  $('scrub').disabled = !clip; pose();
+}
+$('clip').onchange = pickClip;
+$('play').onclick = () => { if (!clip) return; playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
+$('scrub').oninput = () => { if (!clip) return; playing = false; $('play').textContent = 'Play'; t = $('scrub').value / 1000 * clip.len; pose(); };
+function pose() {
+  if (!clip) { $('time').textContent = 'rest pose'; return; }
+  M.apply(clip, t);
+  $('time').textContent = t.toFixed(2) + ' / ' + clip.len.toFixed(2) + ' s';
+  $('scrub').value = Math.round(t / clip.len * 1000);
+}
+
+// --- loop
+let prev = performance.now(), hold = 0;
+renderer.setAnimationLoop(now => {
+  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  if (clip && playing) {
+    t += dt * +$('speed').value;
+    if (t >= clip.len) { if (clip.loop) t %= clip.len; else { hold += dt; t = clip.len; if (hold > 1) { t = 0; hold = 0; } } }
+    pose();
+  }
+  (mode === 'free' ? ctl : octl).update();
+  renderer.render(scene, cam);
+});
+// --- mesh edit mode: the model stage's raw mesh (no rig), single-vertex moves with the arrow keys
+// mesh.json frame: cm, x toward the nose, y up, z = cat's right. Viewer frame: m, +X = cat's left, y up, +Z = forward.
+function m2v(x, y, z, o) { return o.set(-z / 100, y / 100, x / 100); }
+const GROUP_RANK = n => ['ring', 'leg', 'cap', 'socket', 'sole'].indexOf(n.split(':')[0]);
+function loadMeshData() {
+  return fetch('mesh.json').then(r => r.json()).then(d => {
+    const nV = d.V.length, base = d.V.map(v => v.slice());
+    // stable ids: the first ring / leg / cap group a vertex is in, plus its place in that group's list
+    const ids = new Array(nV).fill(null);
+    Object.keys(d.groups).sort((a, b) => GROUP_RANK(a) - GROUP_RANK(b)).forEach(g => d.groups[g].forEach((v, k) => { if (!ids[v]) ids[v] = g + '#' + k; }));
+    ids.forEach((v, i) => { if (!v) ids[i] = 'v' + i; });
+    // mirror partner: same x, y with z negated (none for points on the centre line)
+    const key = v => v[0].toFixed(3) + ',' + v[1].toFixed(3) + ',' + v[2].toFixed(3), at = {};
+    base.forEach((v, i) => at[key(v)] = i);
+    const mirror = base.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
+    // triangles (fan per face), one colour per face, flat shaded
+    const tris = [], cols = [], pal = {};
+    for (const k in d.palette) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
+    d.F.forEach((f, fi) => { const c = pal[d.face_colors ? d.face_colors[fi] : ''] || pal.orange || new THREE.Color(0xd9853a);
+      for (let k = 1; k + 1 < f.length; k++) { tris.push(f[0], f[k], f[k + 1]); for (let r = 0; r < 3; r++) cols.push(c.r, c.g, c.b); } });
+    const edges = new Set(); d.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length]; edges.add(a < b ? a + '_' + b : b + '_' + a); }));
+    const E2 = [...edges].map(s => s.split('_').map(Number)).flat();
+    return {d, nV, base, ids, mirror, tris, cols, E2};
+  });
+}
+let ED = null;
+function buildEditor(D) {
+  const group = new THREE.Group(); scene.add(group);
+  const cur = D.base.map(v => v.slice());
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.tris.length * 3), 3));
+  sg.setAttribute('color', new THREE.Float32BufferAttribute(D.cols, 3));
+  const solidM = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}));
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.E2.length * 3), 3));
+  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color: 0x3a2a1c, transparent: true, opacity: .55}));
+  const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(D.nV * 3), 3));
+  const dots = new THREE.Points(pg, new THREE.PointsMaterial({color: 0x1f2024, size: 5, sizeAttenuation: false}));
+  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+  const hiCol = new Float32Array(6); hg.setAttribute('color', new THREE.Float32BufferAttribute(hiCol, 3));
+  const hi = new THREE.Points(hg, new THREE.PointsMaterial({size: 11, sizeAttenuation: false, vertexColors: true, depthTest: false}));
+  hi.renderOrder = 2; group.add(solidM, lines, dots, hi);
+  const v = new THREE.Vector3();
+  // stand the mesh on the grid, centred like the animation view
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  D.base.forEach(p => { m2v(p[0], p[1], p[2], v); [v.x, v.y, v.z].forEach((c, k) => { mn[k] = Math.min(mn[k], c); mx[k] = Math.max(mx[k], c); }); });
+  group.position.set(-(mn[0] + mx[0]) / 2, -mn[1], TARGET.z - (mn[2] + mx[2]) / 2);
+  function refresh() {
+    const P = sg.attributes.position.array; D.tris.forEach((i, k) => { m2v(...cur[i], v); P[k * 3] = v.x; P[k * 3 + 1] = v.y; P[k * 3 + 2] = v.z; });
+    sg.attributes.position.needsUpdate = true; sg.computeVertexNormals(); sg.computeBoundingSphere();
+    const L = lg.attributes.position.array; D.E2.forEach((i, k) => { m2v(...cur[i], v); L[k * 3] = v.x; L[k * 3 + 1] = v.y; L[k * 3 + 2] = v.z; });
+    lg.attributes.position.needsUpdate = true; lg.computeBoundingSphere();
+    const Q = pg.attributes.position.array; cur.forEach((p, i) => { m2v(...p, v); Q[i * 3] = v.x; Q[i * 3 + 1] = v.y; Q[i * 3 + 2] = v.z; });
+    pg.attributes.position.needsUpdate = true; pg.computeBoundingSphere();
+    const H = hg.attributes.position.array, sel = ED && ED.sel, mi = sel >= 0 && ED.mirrorOn ? D.mirror[sel] : -1;
+    if (sel >= 0) { m2v(...cur[sel], v); H.set([v.x, v.y, v.z], 0); hiCol.set([1, .78, .3], 0); }
+    if (mi >= 0) { m2v(...cur[mi], v); H.set([v.x, v.y, v.z], 3); hiCol.set([.62, .5, .3], 3); }
+    hg.setDrawRange(0, sel >= 0 ? (mi >= 0 ? 2 : 1) : 0);
+    hg.attributes.position.needsUpdate = true; hg.attributes.color.needsUpdate = true; hg.computeBoundingSphere();
+  }
+  return {group, solid: solidM, lines, dots, cur, refresh};
+}
+const storeKey = () => 'sniper-mesh-edits:' + (ED && ED.D.d.build_id || 'mesh');
+function startEditor() {
+  if (ED) return Promise.resolve();
+  return loadMeshData().then(D => {
+    ED = {D, sel: -1, mirrorOn: true, undo: []}; E = buildEditor(D); E.group.visible = meshMode;
+    try { const saved = JSON.parse(localStorage.getItem(storeKey()) || 'null');
+      if (saved && saved.edits) D.ids.forEach((id, i) => { const o = saved.edits[id]; if (o) E.cur[i] = D.base[i].map((b, k) => b + o[k]); }); } catch (e) {}
+    E.refresh(); display(); meshUI();
+  });
+}
+function editsObj() {
+  const D = ED.D, out = {};
+  E.cur.forEach((p, i) => { const o = p.map((c, k) => +(c - D.base[i][k]).toFixed(2)); if (o.some(x => x !== 0)) out[D.ids[i]] = o; });
+  return {mesh_build: D.d.build_id || null, units: 'cm', frame: D.d.frame, edits: out};
+}
+function meshUI() {
+  if (!ED) return;
+  const s = ED.sel, D = ED.D;
+  if (s < 0) $('selInfo').textContent = 'Click a vertex in the viewport.';
+  else { const o = E.cur[s].map((c, k) => ((c - D.base[s][k]) * 10).toFixed(0));
+    $('selInfo').textContent = D.ids[s] + (ED.mirrorOn && D.mirror[s] >= 0 ? '  (+ mirror ' + D.ids[D.mirror[s]] + ')' : '') + '\noffset mm  fwd ' + o[0] + '  up ' + o[1] + '  right ' + o[2]; }
+  const n = Object.keys(editsObj().edits).length;
+  $('editInfo').textContent = n ? n + ' vertices moved' : 'No vertices moved.';
+  $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.undo.length;
+  try { localStorage.setItem(storeKey(), JSON.stringify(editsObj())); } catch (e) {}
+}
+function setMeshMode(on) {
+  meshMode = on;
+  for (const b of $('tabs').children) b.classList.toggle('on', (b.dataset.m === 'mesh') === on);
+  $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('model').hidden = on;
+  if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
+  if (box) box.visible = !on;
+  if (on) { $('hud').textContent = 'Click a vertex, then arrow keys move it (Shift = 5 mm). Ctrl+Z undoes.'; $('load').style.display = ED ? 'none' : ''; }
+  else if (M) $('hud').textContent = 'Rig version ' + M.note.slice(4) + '   Drag to orbit, right-drag to pan, wheel to zoom';
+  (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
+    .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
+}
+for (const b of $('tabs').children) b.onclick = () => setMeshMode(b.dataset.m === 'mesh');
+// picking: a click (not a drag) selects the nearest visible vertex within 14 px
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), wv = new THREE.Vector3(), sv = new THREE.Vector3();
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!meshMode || !E || !down || e.button !== 0) return;
+  if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  const cands = [];
+  E.group.updateMatrixWorld(true);
+  E.cur.forEach((p, i) => { m2v(...p, wv); E.group.localToWorld(wv); sv.copy(wv).project(cam);
+    const d = Math.hypot((sv.x + 1) / 2 * r.width - px, (1 - sv.y) / 2 * r.height - py); if (d < 14 && sv.z < 1) cands.push([d, i, wv.clone()]); });
+  cands.sort((a, b) => a[0] - b[0]);
+  const camPos = cam.isOrthographicCamera ? null : cam.getWorldPosition(new THREE.Vector3());
+  let pick = -1;
+  for (const [, i, w] of cands) {
+    if (!solid) { pick = i; break; }
+    // visible if nothing solid sits between the camera and the vertex
+    let o, dir;
+    if (camPos) { o = camPos; dir = w.clone().sub(o); }
+    else { dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); o = w.clone().addScaledVector(dir, -5); dir = w.clone().sub(o); }
+    const dist = dir.length(); ray.set(o, dir.normalize()); ray.far = dist;
+    const hit = ray.intersectObject(E.solid, false)[0];
+    if (!hit || hit.distance > dist - 0.004) { pick = i; break; }
+  }
+  ED.sel = pick; E.refresh(); meshUI();
+});
+// arrow keys: move along the world axis closest to the screen's right / up
+const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+function screenAxis(dirV, skip) {
+  let best = -1, bd = 0;
+  AX.forEach((a, k) => { if (k === skip) return; const d = a.dot(dirV); if (Math.abs(d) > Math.abs(bd)) { bd = d; best = k; } });
+  return [best, Math.sign(bd)];
+}
+function moveSel(h, vv, step) {
+  const s = ED.sel; if (s < 0) return;
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+  const [hx, hs] = screenAxis(right, -1), [vx, vs] = screenAxis(up, hx);
+  const dV = new THREE.Vector3(); if (h) dV.setComponent(hx, h * hs * step); if (vv) dV.setComponent(vx, vv * vs * step);
+  const dm = [dV.z * 100, dV.y * 100, -dV.x * 100];          // viewer m -> mesh cm
+  const mi = ED.mirrorOn ? ED.D.mirror[s] : -1, rec = [[s, E.cur[s].slice()]];
+  if (mi >= 0) rec.push([mi, E.cur[mi].slice()]);
+  ED.undo.push(rec); if (ED.undo.length > 500) ED.undo.shift();
+  E.cur[s] = E.cur[s].map((c, k) => c + dm[k]);
+  if (mi >= 0) E.cur[mi] = E.cur[mi].map((c, k) => c + (k === 2 ? -dm[k] : dm[k]));
+  E.refresh(); meshUI();
+}
+function undo() { const rec = ED && ED.undo.pop(); if (!rec) return; rec.forEach(([i, p]) => E.cur[i] = p); E.refresh(); meshUI(); }
+window.addEventListener('keydown', e => {
+  if (!meshMode || !ED) return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+  if (e.key === 'Escape') { ED.sel = -1; E.refresh(); meshUI(); return; }
+  const k = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key];
+  if (!k || ED.sel < 0) return;
+  e.preventDefault(); moveSel(k[0], k[1], e.shiftKey ? .005 : .001);
+});
+$('bMirror').onclick = () => { ED.mirrorOn = !ED.mirrorOn; E.refresh(); meshUI(); };
+$('bUndo').onclick = undo;
+$('bReset').onclick = () => { const rec = []; E.cur.forEach((p, i) => { if (p.some((c, k) => c !== ED.D.base[i][k])) rec.push([i, p.slice()]); });
+  if (!rec.length) return; ED.undo.push(rec); E.cur.forEach((p, i) => E.cur[i] = ED.D.base[i].slice()); E.refresh(); meshUI(); };
+$('bCopy').onclick = () => {
+  const txt = JSON.stringify(editsObj(), null, 1), ta = $('editOut'); ta.value = txt; ta.hidden = false; ta.select();
+  const done = () => { ta.blur(); $('bCopy').textContent = 'Copied'; setTimeout(() => $('bCopy').textContent = 'Copy edits', 1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) {} });
+  else { try { document.execCommand('copy'); done(); } catch (e) {} }
+};
+
+setView('free'); pickModel();
+}
+</script>
+</body>
+</html>

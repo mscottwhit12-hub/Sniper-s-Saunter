@@ -7,7 +7,7 @@ then the field is lightly smoothed. Top 4 bones per vertex.
 Rest pose: the Tripo mesh is un-posed through the inverse of its own blended bone transforms, so skinning it with
 the fitted Tripo pose gives back the exact Tripo shape; the rig rest is Sniper's straight-legged rest skeleton,
 resized to Tripo's proportions.
-Writes Assets/Sniper/Data/SniperMesh.bytes (SNPR v3: + per-vertex normals and UVs) and updates skeleton.json
+Writes data/SniperMesh.bytes (SNPR v3: + per-vertex normals and UVs) and updates skeleton.json
 (bones pos/tip; sk["tripo"] keeps the pre-fit skeleton and the per-bone rest scale for build_bones.py).
 """
 import os, json, math, struct

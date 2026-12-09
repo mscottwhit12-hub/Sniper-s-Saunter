@@ -1,5 +1,5 @@
 """Sniper's body mesh: SDF sculpt -> Surface Nets -> Taubin relax -> chain skin weights -> coat colours.
-Writes Assets/Sniper/Data/SniperMesh.bytes (skeleton + skinned mesh), loaded by Unity (SniperRigBuilder).
+Writes data/SniperMesh.bytes (skeleton + skinned mesh), loaded by Unity (SniperRigBuilder).
 Run after tools/skeleton.py:   python3 tools/build_mesh.py
 """
 import struct, math, os

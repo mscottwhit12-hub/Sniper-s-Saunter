@@ -1,4 +1,4 @@
-name: Build Web (WebGPU + WebGL 2)
+name: Build Web (Sniper Viewer)
 
 on:
   push:
@@ -17,36 +17,20 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 15
     steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-
       - uses: actions/checkout@v4
 
-      - uses: actions/cache@v4
-        with:
-          path: Library
-          key: Library-WebGL-${{ hashFiles('Packages/manifest.json', 'ProjectSettings/ProjectVersion.txt') }}
-          restore-keys: Library-WebGL-
-
-      - name: Build with Unity
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          targetPlatform: WebGL
-          customImage: unityci/editor:ubuntu-6000.3.30f1-webgl-4
-          buildMethod: Sniper.EditorTools.SniperBuild.BuildWeb
-          buildName: Sniper
-          allowDirtyBuild: true
+      - name: Check the viewer files
+        run: |
+          for f in index.html clips.json rig.json mesh.json cat.json vendor/three.min.js vendor/OrbitControls.js vendor/GLTFLoader.js; do
+            test -s "web/$f" || { echo "missing web/$f"; exit 1; }
+          done
+          for f in clips.json rig.json mesh.json cat.json; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "web/$f"; done
 
       - name: Zip build
         run: |
-          sudo chown -R "$USER" build
-          cd build/WebGL/Sniper
+          cd web
           zip -qr "$GITHUB_WORKSPACE/game.zip" .
           ls -la "$GITHUB_WORKSPACE/game.zip"
 
@@ -55,42 +39,9 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Sniper web build ${{ github.run_number }}
-          body: "Web build of ${{ github.sha }}. Unzip and serve index.html (WebGPU with WebGL 2 fallback)."
+          body: "Sniper Viewer and mesh editor from ${{ github.sha }}. Unzip and serve index.html."
           files: game.zip
           make_latest: "true"
-
-      - name: Render walk preview from Unity's own poses
-        id: preview
-        continue-on-error: true
-        run: |
-          pip install -q numpy pillow
-          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
-          npm i --no-save --silent playwright
-          npx playwright install --with-deps chromium > /dev/null
-          python3 tools/preview.py preview_out --poses build/preview/poses.bin > report.txt 2>&1 || (cat report.txt; exit 1)
-          if [ -f build/preview/poses_lowpoly.bin ]; then
-            echo "--- low-poly cat" >> report.txt
-            SNIPER_CAT=lowpoly python3 tools/preview.py preview_lp --poses build/preview/poses_lowpoly.bin >> report.txt 2>&1 || (cat report.txt; exit 1)
-          fi
-          if [ -f build/preview/poses_poly.bin ]; then
-            echo "--- Poly cat" >> report.txt
-            SNIPER_CAT=poly python3 tools/preview.py preview_poly --poses build/preview/poses_poly.bin >> report.txt 2>&1 || (cat report.txt; exit 1)
-          fi
-          grep -v "^page:" report.txt
-
-      - name: Push preview to the 'preview' branch
-        if: steps.preview.outcome == 'success'
-        continue-on-error: true
-        run: |
-          mkdir pv
-          cp preview_out/walk_preview.mp4 preview_out/walk_sheet.png build/preview/poses.bin pv/
-          cp preview_out/out_0000.png pv/frame0.png
-          if [ -d preview_lp ]; then cp preview_lp/walk_preview.mp4 pv/walk_preview_lowpoly.mp4; cp preview_lp/out_0000.png pv/frame0_lowpoly.png; fi
-          if [ -d preview_poly ]; then cp preview_poly/walk_preview.mp4 pv/walk_preview_poly.mp4; cp preview_poly/out_0000.png pv/frame0_poly.png; fi
-          grep -v "^page:" report.txt > pv/report.txt
-          cd pv && git init -q -b preview && git add .
-          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Walk preview for ${{ github.sha }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" preview
 
   report-failure:
     needs: build
@@ -104,9 +55,6 @@ jobs:
         run: |
           job=$(gh api "repos/$REPO/actions/runs/${{ github.run_id }}/jobs" -q '.jobs[] | select(.name=="build") | .id')
           curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$REPO/actions/jobs/$job/logs" | sed "s/\x1b\[[0-9;]*m//g" > full.log || true
-          { echo "Run ${{ github.run_id }} on ${{ github.sha }} failed."; echo; echo '```';
-            grep -E "error CS|Error|error:|Exception|LICENSE|license|activation|Shader error" full.log | sed 's/^[0-9TZ:.-]* //' | head -150;
-            echo '--- tail ---'; tail -80 full.log | sed 's/^[0-9TZ:.-]* //'; echo '```'; } > body.md
-          head -c 60000 body.md > body2.md
+          { echo "Run ${{ github.run_id }} on ${{ github.sha }} failed."; echo; echo '```'; tail -80 full.log | sed 's/^[0-9TZ:.-]* //'; echo '```'; } > body.md
           num=$(gh issue list -R "$REPO" --search "CI build log in:title" --state open --json number -q '.[0].number')
-          if [ -z "$num" ]; then gh issue create -R "$REPO" --title "CI build log" --body-file body2.md; else gh issue comment "$num" -R "$REPO" --body-file body2.md; fi
+          if [ -z "$num" ]; then gh issue create -R "$REPO" --title "CI build log" --body-file body.md; else gh issue comment "$num" -R "$REPO" --body-file body.md; fi

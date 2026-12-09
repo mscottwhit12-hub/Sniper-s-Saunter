@@ -9,7 +9,7 @@ walk + hesitate clips); its skeleton view is a simplified linkage (tools/build_l
      rings to bend at the joints
 Writes tools/ref/poly/tripo_cat.npz  v, f, pid (= arange), fc (per-face sRGB)
   SNIPER_CAT=poly python3 tools/poly_prep.py "Cat by Poly by Google.glb"
-Then (all with SNIPER_CAT=poly; Assets/Sniper/Data/Poly starts as a copy of the low-poly cat's skeleton.json + walk.json):
+Then (all with SNIPER_CAT=poly; data/Poly starts as a copy of the low-poly cat's skeleton.json + walk.json):
   python3 tools/fit_tripo.py && python3 tools/build_tripo_mesh.py && python3 tools/build_linkage.py && python3 tools/walk.py
   && python3 tools/hesitate.py
 """

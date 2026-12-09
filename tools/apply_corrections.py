@@ -1,4 +1,4 @@
-"""Bake the in-game pose editor's export (sniper_corrections.json) into Assets/Sniper/Data/walk.json.
+"""Bake the in-game pose editor's export (sniper_corrections.json) into data/walk.json.
 Each correction is an Euler offset (deg) multiplied onto the bone's keyed local rotation plus a position offset
 (metres, Sniper's body space: X right, Y up, Z forward) added to its position, blended between keys with the same ease-in/out loop
 interpolation the game uses (PoseEditor.Eval). Physics tuning (if changed in game) replaces walk.json physics.
