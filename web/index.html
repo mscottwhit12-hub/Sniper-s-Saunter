@@ -85,7 +85,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="kv" id="selInfo">Click a vertex or an edge in the viewport.</div>
     <p class="note">Click a vertex or an edge. Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
     <h2>Keys</h2>
-    <div class="keys"><kbd>Click</kbd><span>select a vertex or edge</span><kbd>Shift+click</kbd><span>add or remove a vertex or edge; arrows move them all together</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
+    <div class="keys"><kbd>Click</kbd><span>select a vertex or edge (in Side view, points hidden right behind it come too; mirror is always on there)</span><kbd>Shift+click</kbd><span>add or remove a vertex or edge; arrows move them all together</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
     <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole; a point left with two edges gets a new edge across)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span>
     <kbd>Click dashed</kbd><span>a dashed line is a hidden fold inside a merged face: click it to make it a real edge</span><kbd>B</kbd><span>smooth brush on / off (hold the mouse to smooth)</span><kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
     <div class="row" style="margin-top:8px"><button id="bDel">Delete (X)</button><button id="bRec">Reconnect (R)</button></div>
@@ -200,6 +200,7 @@ function placeRef() {
 function lift() { return !meshMode && clip && clip.box ? clip.box.height : 0; }   // the hesitate clip stands on its box
 function setView(v) {
   mode = v;
+  if (meshMode && ED) { meshUI(); overlay(); }
   for (const b of $('views').children) b.classList.toggle('on', b.dataset.v === v);
   ctl.enabled = v === 'free'; octl.enabled = v !== 'free';
   cam = v === 'free' ? persp : ortho;
@@ -638,11 +639,22 @@ function undo() { const g = ED && ED.groups.pop(); if (!g) return; ED.ops.length
 function selItems() { return ED.sel ? [ED.sel, ...ED.extra] : []; }
 function sameItem(x, y) { return x.kind === y.kind && (x.kind === 'v' ? x.i === y.i : sameSet([x.a, x.b], [y.a, y.b])); }
 function selVerts() { const o = []; selItems().forEach(x => (x.kind === 'v' ? [x.i] : [x.a, x.b]).forEach(i => { if (!o.includes(i)) o.push(i); })); return o; }
+// Side view: points hidden exactly behind the clicked one (same side of the cat, within 0.5 mm in the side plane)
+// come with it, and so do edges hidden behind a clicked edge; with mirror their twins follow too
+function stacked(it) {
+  if (mode !== 'side' || !it) return [];
+  const S = ED.S, behind = i => [...ED.used].filter(j => j !== i && j !== S.mirror[i] && (S.V[j][2] * S.V[i][2] > 0 || Math.abs(S.V[j][2]) < 1e-4 && Math.abs(S.V[i][2]) < 1e-4)
+    && Math.abs(S.V[j][0] - S.V[i][0]) < .05 && Math.abs(S.V[j][1] - S.V[i][1]) < .05);
+  if (it.kind === 'v') return behind(it.i).map(i => ({kind: 'v', i}));
+  const out = [], A = behind(it.a), B = behind(it.b);
+  for (const [x, y] of ED.edges) if (A.includes(x) && B.includes(y) || A.includes(y) && B.includes(x)) out.push({kind: 'e', a: x, b: y});
+  return out;
+}
 function shiftPick(it) {
   if (!it) return;
   const all = selItems(), k = all.findIndex(x => sameItem(x, it));
   if (k >= 0) { all.splice(k, 1); ED.sel = all.shift() || null; ED.extra = all; }
-  else { if (ED.sel) ED.extra.unshift(ED.sel); ED.sel = it; }
+  else { if (ED.sel) ED.extra.unshift(ED.sel); ED.sel = it; stacked(it).forEach(x => { if (!selItems().some(y => sameItem(x, y))) ED.extra.push(x); }); }
 }
 function selMirror(sel) {
   const m = ED.S.mirror;
@@ -661,6 +673,7 @@ function meshUI() {
       : 'edge ' + id(s.a) + ' – ' + id(s.b) + (m ? '  (+ mirror)' : ''); }
   const cnt = t => ED.ops.filter(o => o.op === t).length, moves = cnt('move'), cuts = cnt('cut'), dis = cnt('dissolve'), dv = cnt('dissolve_vertex');
   $('editInfo').textContent = ED.ops.length ? moves + ' moves, ' + cuts + ' cuts, ' + dis + ' deleted edges, ' + dv + ' deleted vertices · ' + new Set(S.F.flat()).size + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
+  if (mode === 'side') ED.mirrorOn = true;   // always mirrored in Side view
   $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.groups.length;
   $('knifeInfo').textContent = RC ? 'Reconnecting: click a vertex on one of the two faces next to the edge (green line). Esc cancels.' : K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
   try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
@@ -787,7 +800,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (RC) { rcClick(p); return; }
   if (K || e.ctrlKey || e.metaKey) { kClick(p); return; }
   const it = !p || p.kind === 'f' ? null : p.kind === 'v' ? {kind: 'v', i: p.i} : {kind: 'e', a: p.a, b: p.b};
-  if (e.shiftKey) shiftPick(it); else { ED.sel = it; ED.extra = []; }
+  if (e.shiftKey) shiftPick(it); else { ED.sel = it; ED.extra = stacked(it); }
   overlay(); meshUI();
 });
 // ---- X: delete the selected edge (merge its two faces); R: move one end of it to another vertex of those faces
@@ -970,7 +983,7 @@ window.addEventListener('keydown', e => {
   e.preventDefault(); moveSel(k[0], k[1], e.shiftKey ? .005 : .001);
 });
 window.addEventListener('keyup', e => { if (HOV && !(e.ctrlKey || e.metaKey)) { HOV = null; if (E) overlay(); } });
-$('bMirror').onclick = () => { ED.mirrorOn = !ED.mirrorOn; overlay(); meshUI(); };
+$('bMirror').onclick = () => { if (mode === 'side') { flash('Mirror stays on in Side view.'); return; } ED.mirrorOn = !ED.mirrorOn; overlay(); meshUI(); };
 $('bUndo').onclick = undo;
 $('bDel').onclick = () => dissolveSel();
 $('bRec').onclick = () => startReconnect();
