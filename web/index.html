@@ -350,12 +350,13 @@ let ED = null;
 function loadMeshData() {
   return fetch('mesh.json').then(r => r.json()).then(d => {
     const nV = d.V.length, ids = new Array(nV).fill(null);
+    d.groups = d.groups || {}; d.frame = d.frame || 'cm; x toward nose, y up, z lateral (+z = right)';
     Object.keys(d.groups).sort((a, b) => GROUP_RANK(a) - GROUP_RANK(b)).forEach(g => d.groups[g].forEach((v, k) => { if (!ids[v]) ids[v] = g + '#' + k; }));
     ids.forEach((v, i) => { if (!v) ids[i] = 'v' + i; });
     const key = v => v[0].toFixed(3) + ',' + v[1].toFixed(3) + ',' + v[2].toFixed(3), at = {};
     d.V.forEach((v, i) => at[key(v)] = i);
     const mirror = d.V.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
-    const pal = {}; for (const k in d.palette) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
+    const pal = {}; for (const k in (d.palette || {})) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
     return {d, ids, mirror, pal, FC: d.F.map((f, i) => d.face_colors ? d.face_colors[i] : 'orange')};
   });
 }

@@ -1,5 +1,5 @@
 """One step from the rigging stage's latest build to the viewer's data: run after every rig / mesh change.
-  python3 tools/build_viewer_data.py [rig_dir] [out_dir] [--force] [--model-out DIR]
+  python3 tools/build_viewer_data.py [rig_dir] [out_dir] [--force] [--model-out DIR | --mesh FILE]
 Run by hand only (nothing triggers it automatically).
 Reads <rig_dir>/skeleton_contract.json + sniper_rigged.glb (default /mnt/project-files/sniper-rig/latest), re-solves the
 clips onto that rig (tools/clipsolve.py) and writes <out_dir>/{clips.json, rig.json}. The clips re-solve when the
@@ -28,9 +28,14 @@ if force or have(rj, "contract_version") != ver or have(rj, "glb_hash") != gh:
 else: print("mesh already at glb", gh)
 
 # the mesh editor's raw mesh: the model stage's mesh.json, stamped with its build id
+# --mesh FILE takes a mesh json directly (e.g. the v12 wireframe); its build id is a hash of the file
+import hashlib
 mo = sys.argv[sys.argv.index("--model-out") + 1] if "--model-out" in sys.argv else "/mnt/project-files/sniper-model/pipeline/out"
-if os.path.exists(os.path.join(mo, "mesh.json")):
-    mesh = json.load(open(os.path.join(mo, "mesh.json")))
-    mesh["build_id"] = json.load(open(os.path.join(mo, "manifest.json"))).get("build_id")
+mf = sys.argv[sys.argv.index("--mesh") + 1] if "--mesh" in sys.argv else os.path.join(mo, "mesh.json")
+if os.path.exists(mf):
+    raw = open(mf, "rb").read(); mesh = json.loads(raw)
+    man = os.path.join(os.path.dirname(mf), "manifest.json")
+    mesh["build_id"] = (json.load(open(man)).get("build_id") if "--mesh" not in sys.argv and os.path.exists(man)
+                        else os.path.splitext(os.path.basename(mf))[0] + "-" + hashlib.sha1(raw).hexdigest()[:12])
     json.dump(mesh, open(os.path.join(out, "mesh.json"), "w"), separators=(",", ":"))
     print("raw mesh ->", os.path.join(out, "mesh.json"), "build", mesh["build_id"])
