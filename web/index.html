@@ -39,6 +39,12 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .tabs{display:flex;gap:4px}
 .tabs button{min-height:30px}
 .kv:empty{display:none}
+.jg{font-size:11px;color:var(--mute);margin:10px 0 4px}
+.jl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+.jl button{min-height:26px;padding:0 4px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jl button.zero{opacity:.45}
+.ramp{height:10px;border-radius:3px;border:1px solid var(--line);background:linear-gradient(90deg,#00146f,#008dff,#1ad933,#ffd900,#f21a0d)}
+.ramp+.row{justify-content:space-between;font-size:11px;color:var(--mute)}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:5px 8px;font-size:12px;color:var(--mute);align-items:center}
 kbd{font:600 11px Inter,system-ui,sans-serif;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 6px;white-space:nowrap;justify-self:start}
 .kv{white-space:pre-line;font-variant-numeric:tabular-nums;font-size:12px;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-height:34px;word-break:break-all}
@@ -52,7 +58,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
 </head>
 <body>
 <div id="app">
-  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button></div><select id="model" aria-label="Model"></select></header>
+  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button></div><select id="model" aria-label="Model"></select></header>
   <div id="view"><div id="load">Loading model…</div><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
   <aside>
     <h2>View</h2>
@@ -100,6 +106,26 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
     <p class="note" id="meshNote">Edits are a log of moves and cuts on the model build, in cm, keyed by ring and point. Copy them for the model thread to replay in the build.</p>
     </div>
+    <div id="weightPanel" hidden>
+    <h2>Weights</h2>
+    <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button id="wHeat" class="on">Heat</button><button id="wCols">Colour per joint</button></div>
+    <div id="wLegend" style="margin-top:8px"><div class="ramp"></div><div class="row"><span>0</span><span>0.5</span><span>1</span></div></div>
+    <p class="note" id="wModeNote">Heat shows the summed weight of the selected joints: blue 0, red 1.</p>
+    <h2>Selected joints</h2>
+    <div class="kv" id="wSel">Click a joint dot, a joint below, or the mesh.</div>
+    <div class="row" style="margin-top:8px"><button id="wMir">Mirror L/R</button><button id="wClear">Clear</button></div>
+    <h2>Flex</h2>
+    <div class="seg seg3"><button data-ax="bend" class="on">Bend</button><button data-ax="side">Side</button><button data-ax="twist">Twist</button></div>
+    <div class="row" style="margin-top:6px"><button id="wFlex">Flex selected</button></div>
+    <p class="note">Rocks the selected joints back and forth from the rest pose so you can see what their weights move. Picking a clip stops it.</p>
+    <h2>Vertex under cursor</h2>
+    <div class="kv" id="wHover">Hover the mesh.</div>
+    <h2>Joints</h2>
+    <div id="wJoints"></div>
+    <h2>Keys</h2>
+    <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span></div>
+    <p class="note">View only. These are the weights in the rig the Animate tab uses; nothing here changes them.</p>
+    </div>
     <div id="refPanel">
     <h2>Reference</h2>
     <div class="row"><button id="bRef" class="on">Show in Side / Front / Top</button></div>
@@ -132,7 +158,7 @@ const persp = new THREE.PerspectiveCamera(35, 1, 0.01, 50); persp.position.set(-
 const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
 let cam = persp, mode = 'free';
 let clip = null, t = 0, playing = true;
-let E = null, meshMode = false;
+let E = null, meshMode = false, weightMode = false;
 const ctl = new THREE.OrbitControls(persp, renderer.domElement); ctl.target.set(0, 0.17, 0.08); ctl.update();
 const octl = new THREE.OrbitControls(ortho, renderer.domElement); octl.enableRotate = false; octl.enabled = false;
 const TARGET = new THREE.Vector3(0, 0.17, 0.08);
@@ -296,6 +322,8 @@ function display() {
       E.dots.material.color.set(see ? 0xe6e6e3 : 0x1f2024); E.dots.material.depthTest = !see;
       E.lines.material.needsUpdate = E.dots.material.needsUpdate = true; } return; }
   if (!M) return;
+  if (weightMode) { $('bSkel').classList.toggle('on', skelOn); M.wire.visible = wireOn; M.helper.visible = skelOn;
+    for (const m of M.parts || [M.mesh]) m.visible = solid; return; }
   M.wire.visible = wireOn || !solid && !skelOn; M.helper.visible = skelOn;
   for (const m of M.parts || [M.mesh]) { m.visible = solid; const mt = m.material; mt.transparent = skelOn && solid; mt.opacity = skelOn && solid ? .45 : 1; mt.needsUpdate = true; }
 }
@@ -342,6 +370,7 @@ renderer.setAnimationLoop(now => {
     pose();
   }
   if (meshMode && BR) brushTick(dt);
+  if (weightMode && W) weightsTick(dt);
   (mode === 'free' ? ctl : octl).update();
   renderer.render(scene, cam);
 });
@@ -567,11 +596,14 @@ function meshUI() {
   $('knifeInfo').textContent = RC ? 'Reconnecting: click a vertex on one of the two faces next to the edge (green line). Esc cancels.' : K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
   try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
 }
-function setMeshMode(on) {
+function setTab(m) {
+  const on = m === 'mesh';
   if (!on && BR) setBrush(false);
-  meshMode = on;
-  for (const b of $('tabs').children) b.classList.toggle('on', (b.dataset.m === 'mesh') === on);
-  $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('model').hidden = on;
+  if (weightMode && m !== 'weight') weightsOff();
+  meshMode = on; weightMode = m === 'weight';
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.m === m);
+  $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('weightPanel').hidden = !weightMode; $('model').hidden = on || weightMode;
+  if (weightMode) { weightsOn(); return; }
   if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
   if (box) box.visible = !on;
   if (on) { $('hud').textContent = 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · Ctrl+click cuts · Ctrl+Z undoes'; $('load').style.display = ED ? 'none' : ''; }
@@ -579,7 +611,7 @@ function setMeshMode(on) {
   (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
     .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
 }
-for (const b of $('tabs').children) b.onclick = () => setMeshMode(b.dataset.m === 'mesh');
+for (const b of $('tabs').children) b.onclick = () => setTab(b.dataset.m);
 // ---- picking: nearest visible vertex (10 px), else edge (8 px), else the face under the cursor
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), wv = new THREE.Vector3(), sv = new THREE.Vector3();
 function toWorld(p) { m2v(p[0], p[1], p[2], wv); return E.group.localToWorld(wv.clone()); }
@@ -846,6 +878,166 @@ $('bCopy').onclick = () => {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) {} });
   else { try { document.execCommand('copy'); done(); } catch (e) {} }
 };
+// ---- Weights tab (view only): colour the rig's mesh by the skin weights of the selected joints
+let W = null;
+const W_GROUPS = [['Spine and neck', /^(Root|Hips|Spine_\d|Neck_\d)$/], ['Head and face', /^(Head|Jaw|Nose|Brow|Ear|Eye|Lid|Lip|UpperLip|WhiskerPad)/],
+  ['Tail', /^Tail_/], ['Front leg L', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_L$/], ['Front leg R', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_R$/],
+  ['Hind leg L', /^(Femur|Tibia|Tarsus|Paw_H)_L$/], ['Hind leg R', /^(Femur|Tibia|Tarsus|Paw_H)_R$/]];
+const W_PAL = [0xe3893a, 0x3fa7f5, 0x52d273, 0xe85d9e, 0xf2d230, 0x9b7bf0, 0x2ad4c8, 0xf25c3c].map(h => new THREE.Color(h).convertSRGBToLinear());
+const W_RAMP = [[0, 0x00146f], [.25, 0x008dff], [.5, 0x1ad933], [.75, 0xffd900], [1, 0xf21a0d]].map(([t, h]) => [t, new THREE.Color(h).convertSRGBToLinear()]);
+const W_BASE = new THREE.Color(0x55585e).convertSRGBToLinear();
+function gc(a, i, k) { return k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i); }   // r147 has no getComponent
+function heat(w, o) { w = Math.max(0, Math.min(1, w)); for (let k = 1; k < W_RAMP.length; k++) if (w <= W_RAMP[k][0]) {
+  const [t0, c0] = W_RAMP[k - 1], [t1, c1] = W_RAMP[k]; return o.copy(c0).lerp(c1, (w - t0) / (t1 - t0)); } return o.copy(W_RAMP[4][1]); }
+function buildWeights(m) {
+  const bones = m.mesh.skeleton.bones, names = bones.map(b => b.name);
+  const mat = new THREE.MeshLambertMaterial({vertexColors: true});
+  const parts = (m.parts || [m.mesh]).map(p => {
+    const g = p.geometry, n = g.attributes.position.count;
+    const map = p.skeleton.bones.map(b => names.indexOf(b.name));   // part's bone index -> name order
+    // weight colours live in their own attribute, swapped in for this tab, so the paint stays for Animate
+    return {p, g, n, map, anim: p.material, paint: g.attributes.color || null, col: new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3)};
+  });
+  const count = names.map(() => 0);   // vertices each joint touches
+  for (const P of parts) { const si = P.g.attributes.skinIndex, sw = P.g.attributes.skinWeight;
+    for (let i = 0; i < P.n; i++) { const seen = new Set(); for (let k = 0; k < 4; k++) if (gc(sw, i, k) > 1e-4) seen.add(P.map[gc(si, i, k)]); seen.forEach(b => count[b]++); } }
+  const dots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size: 8, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true}));
+  dots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(bones.length * 3), 3));
+  dots.geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(bones.length * 3), 3));
+  dots.renderOrder = 10; dots.frustumCulled = false; scene.add(dots);
+  const hv = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)),
+    new THREE.PointsMaterial({size: 9, sizeAttenuation: false, color: 0xffffff, depthTest: false}));
+  hv.renderOrder = 11; hv.visible = false; hv.frustumCulled = false; scene.add(hv);
+  const W = {m, bones, names, parts, mat, count, dots, hv, sel: [], cols: false, mirror: false, flex: false, ax: 'bend', ph: 0, hoverJ: -1};
+  // joint list
+  $('wJoints').innerHTML = W_GROUPS.map(([label, re]) => '<div class="jg">' + label + '</div><div class="jl">' +
+    names.map((n, i) => re.test(n) ? '<button data-j="' + i + '" class="' + (count[i] ? '' : 'zero') + '" title="' + n + ' · ' + count[i] + ' vertices">' + n + '</button>' : '').join('') + '</div>').join('');
+  for (const b of $('wJoints').querySelectorAll('button')) b.onclick = e => { pickJoint(+b.dataset.j, true); };
+  return W;
+}
+function mirrorName(n) { return /_L$/.test(n) ? n.replace(/_L$/, '_R') : /_R$/.test(n) ? n.replace(/_R$/, '_L') : null; }
+function pickJoint(j, add) {
+  const js = [j]; if (W.mirror) { const mn = mirrorName(W.names[j]); if (mn) js.push(W.names.indexOf(mn)); }
+  if (!add) W.sel = js.slice();
+  else if (W.sel.includes(j)) W.sel = W.sel.filter(x => !js.includes(x));
+  else js.forEach(x => { if (!W.sel.includes(x)) W.sel.push(x); });
+  if (W.flex) restPose();
+  recolor(); weightsUI();
+}
+function recolor() {
+  const c = new THREE.Color(), acc = new THREE.Color(), idx = new Map(W.sel.map((b, k) => [b, k]));
+  for (const P of W.parts) {
+    const si = P.g.attributes.skinIndex, sw = P.g.attributes.skinWeight, col = P.col;
+    for (let i = 0; i < P.n; i++) {
+      let s = 0; acc.setRGB(0, 0, 0);
+      for (let k = 0; k < 4; k++) { const w = gc(sw, i, k), b = P.map[gc(si, i, k)];
+        if (w > 0 && idx.has(b)) { s += w; if (W.cols) acc.r += W_PAL[idx.get(b) % 8].r * w, acc.g += W_PAL[idx.get(b) % 8].g * w, acc.b += W_PAL[idx.get(b) % 8].b * w; } }
+      if (!W.cols) heat(s, c);
+      else if (s > 0) c.setRGB(acc.r / s, acc.g / s, acc.b / s).lerp(W_BASE, 1 - Math.min(1, s)); else c.copy(W_BASE);
+      col.setXYZ(i, c.r, c.g, c.b);
+    }
+    col.needsUpdate = true;
+  }
+  const dc = W.dots.geometry.attributes.color, sc = new THREE.Color(0xff8a1f).convertSRGBToLinear(), uc = new THREE.Color(0xc9ccd2).convertSRGBToLinear();
+  W.bones.forEach((b, j) => { const k = W.sel.indexOf(j); c.copy(k < 0 ? uc : W.cols ? W_PAL[k % 8] : sc); if (k < 0 && !W.count[j]) c.multiplyScalar(.35); dc.setXYZ(j, c.r, c.g, c.b); });
+  dc.needsUpdate = true;
+}
+function weightsUI() {
+  $('wHeat').classList.toggle('on', !W.cols); $('wCols').classList.toggle('on', W.cols); $('wLegend').hidden = W.cols;
+  $('wModeNote').textContent = W.cols ? 'Each selected joint has its own colour, mixed by weight. Gray is weight the selection doesn\'t cover.' : 'Heat shows the summed weight of the selected joints: blue 0, red 1.';
+  $('wMir').classList.toggle('on', W.mirror); $('wFlex').classList.toggle('on', W.flex);
+  for (const b of document.querySelectorAll('[data-ax]')) b.classList.toggle('on', b.dataset.ax === W.ax);
+  let touched = 0;
+  if (W.sel.length) for (const P of W.parts) { const si = P.g.attributes.skinIndex, sw = P.g.attributes.skinWeight;
+    for (let i = 0; i < P.n; i++) for (let k = 0; k < 4; k++) if (gc(sw, i, k) > 1e-4 && W.sel.includes(P.map[gc(si, i, k)])) { touched++; break; } }
+  $('wSel').innerHTML = W.sel.length ? W.sel.map((j, k) => (W.cols ? '<span style="color:#' + W_PAL[k % 8].clone().convertLinearToSRGB().getHexString() + '">■</span> ' : '') + W.names[j]).join('\n') + '\n' + touched + ' vertices weighted' : 'Click a joint dot, a joint below, or the mesh.';
+  for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('on', W.sel.includes(+b.dataset.j));
+}
+function restPose() { W.m.rest(); W.ph = 0; }
+function weightsOn() {
+  if (E) E.group.visible = false;
+  if (+$('model').value !== 0) { $('model').value = 0; pickModel(); }
+  cache.rig.then(m => {
+    if (!weightMode) return;
+    $('hud').textContent = 'Click a joint or the mesh · Shift+click adds · F flexes · Esc clears';
+    if (!W) W = buildWeights(m);
+    for (const P of W.parts) { P.p.material = W.mat; P.g.setAttribute('color', P.col); }
+    m.group.visible = true; W.dots.visible = true; if (box) box.visible = true;
+    $('clip').value = -1; pickClip(); recolor(); weightsUI(); display(); setView(mode);
+  });
+}
+function weightsOff() {
+  if (!W) return;
+  if (W.flex) { W.flex = false; restPose(); }
+  for (const P of W.parts) { P.p.material = P.anim; if (P.paint) P.g.setAttribute('color', P.paint); else P.g.deleteAttribute('color'); }
+  W.dots.visible = W.hv.visible = false;
+}
+const wv2 = new THREE.Vector3(), wq = new THREE.Quaternion(), wax = new THREE.Vector3();
+function weightsTick(dt) {
+  const pa = W.dots.geometry.attributes.position;
+  if (W.flex && W.sel.length && !clip) {
+    W.ph += dt; const ang = Math.sin(W.ph * 2.6) * .5;
+    W.m.rest(); W.m.group.updateMatrixWorld(true);
+    const order = W.sel.slice().sort((a, b) => a - b);   // skeleton order: parents first
+    for (const j of order) {
+      const b = W.bones[j];
+      if (W.ax === 'twist') { const ch = b.children.find(o => o.isBone); wax.copy(ch ? ch.position : new THREE.Vector3(0, 1, 0)).normalize(); }
+      else { wax.set(W.ax === 'bend' ? 1 : 0, W.ax === 'side' ? 1 : 0, 0); b.parent.updateMatrixWorld(true); b.getWorldQuaternion(wq); wax.applyQuaternion(wq.invert()); }
+      b.quaternion.multiply(wq.setFromAxisAngle(wax, ang)); b.updateMatrixWorld(true);
+    }
+  }
+  W.m.group.updateMatrixWorld(true);
+  W.bones.forEach((b, j) => { b.getWorldPosition(wv2); pa.setXYZ(j, wv2.x, wv2.y, wv2.z); });
+  pa.needsUpdate = true;
+}
+function jointAt(px, py, r) {
+  let best = -1, bd = 12;
+  W.bones.forEach((b, j) => { const s = toScreen(b.getWorldPosition(wv2), r); const d = Math.hypot(s[0] - px, s[1] - py); if (d < bd) { bd = d; best = j; } });
+  return best;
+}
+function vertexAt(px, py, r) {
+  ndc.set(px / r.width * 2 - 1, -(py / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity;
+  if (!solid) return null;
+  const hit = ray.intersectObjects(W.parts.map(P => P.p), false)[0]; if (!hit || !hit.face) return null;
+  const P = W.parts.find(q => q.p === hit.object); let best = null, bd = Infinity;
+  for (const i of [hit.face.a, hit.face.b, hit.face.c]) { P.p.boneTransform(i, wv2); P.p.localToWorld(wv2); const d = wv2.distanceTo(hit.point); if (d < bd) { bd = d; best = {P, i, w: wv2.clone()}; } }
+  return best;
+}
+function vertexWeights(h) {
+  const si = h.P.g.attributes.skinIndex, sw = h.P.g.attributes.skinWeight, out = [];
+  for (let k = 0; k < 4; k++) { const w = gc(sw, h.i, k); if (w > 1e-4) out.push([h.P.map[gc(si, h.i, k)], w]); }
+  return out.sort((a, b) => b[1] - a[1]);
+}
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!weightMode || !W || e.buttons) return;
+  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  const j = jointAt(px, py, r), h = j < 0 ? vertexAt(px, py, r) : null;
+  renderer.domElement.style.cursor = j >= 0 ? 'pointer' : '';
+  W.hv.visible = !!h; if (h) { W.hv.geometry.attributes.position.setXYZ(0, h.w.x, h.w.y, h.w.z); W.hv.geometry.attributes.position.needsUpdate = true; }
+  $('wHover').textContent = j >= 0 ? 'Joint ' + W.names[j] + ' · ' + W.count[j] + ' vertices' : h ? vertexWeights(h).map(([b, w]) => W.names[b].padEnd(14) + w.toFixed(3)).join('\n') : 'Hover the mesh.';
+});
+renderer.domElement.addEventListener('pointerleave', () => { if (W) { W.hv.visible = false; renderer.domElement.style.cursor = ''; } });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!weightMode || !W || !down || e.button !== 0) return;
+  if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  let j = jointAt(px, py, r);
+  if (j < 0) { const h = vertexAt(px, py, r); if (h) { const ws = vertexWeights(h); if (ws.length) j = ws[0][0]; } }
+  if (j >= 0) pickJoint(j, e.shiftKey || e.ctrlKey || e.metaKey);
+});
+window.addEventListener('keydown', e => {
+  if (!weightMode || !W) return;
+  const tag = (e.target && e.target.tagName) || ''; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if (e.key === 'Escape') { W.sel = []; if (W.flex) restPose(); recolor(); weightsUI(); }
+  if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) $('wFlex').onclick();
+});
+$('wHeat').onclick = () => { W.cols = false; recolor(); weightsUI(); };
+$('wCols').onclick = () => { W.cols = true; recolor(); weightsUI(); };
+$('wMir').onclick = () => { W.mirror = !W.mirror; weightsUI(); };
+$('wClear').onclick = () => { W.sel = []; if (W.flex) restPose(); recolor(); weightsUI(); };
+$('wFlex').onclick = () => { W.flex = !W.flex; if (W.flex && clip) { $('clip').value = -1; pickClip(); } if (!W.flex) restPose(); weightsUI(); };
+for (const b of document.querySelectorAll('[data-ax]')) b.onclick = () => { W.ax = b.dataset.ax; weightsUI(); };
+$('clip').addEventListener('change', () => { if (weightMode && W && W.flex && clip) { W.flex = false; weightsUI(); } });
 setView('free'); pickModel();
 }
 </script>
