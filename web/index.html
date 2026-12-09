@@ -103,6 +103,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
     <h2>Export</h2>
     <div class="row"><button id="bObj">Download OBJ</button><button id="bJson">Download mesh JSON</button></div>
+    <p class="note" id="dlNote"></p>
     <p class="note">The edited mesh, to hand to another model. The Animate tab keeps using the model build; edits here don't change it.</p>
     <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
     <p class="note" id="meshNote">Edits are a log of moves and cuts on the model build, in cm, keyed by ring and point. Copy them for the model thread to replay in the build.</p>
@@ -848,6 +849,12 @@ function editedMesh() {
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  // a host page that frames the viewer in a sandbox without allow-downloads silently drops the file, so the text
+  // also goes in the box below and on the clipboard
+  const ta = $('editOut'); ta.value = text; ta.hidden = false; ta.focus(); ta.select();
+  let copied = false; try { copied = document.execCommand('copy'); } catch (e) {}
+  if (!copied && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+  $('dlNote').textContent = name + ': if no file appeared, the page host blocked downloads. The text is in the box below' + (copied ? ' and on your clipboard' : '') + '; paste it into a file named ' + name + '.';
 }
 $('bObj').onclick = () => { const m = editedMesh();
   download('sniper_mesh_edited.obj', ['# Sniper mesh edited in the Sniper Viewer mesh editor', '# ' + m.frame, '# base build ' + m.base_build + ', ' + m.V.length + ' vertices, ' + m.F.length + ' faces']
