@@ -425,7 +425,9 @@ function prepMesh(d) {
 // ---- topology state, rebuilt from the base by replaying the op log
 function freshState(B) {
   const S = {V: B.d.V.map(v => v.slice()), F: B.d.F.map(f => f.slice()), FC: B.FC.slice(), ids: B.ids.slice(), mirror: B.mirror.slice(), n: 0, idx: {}};
-  S.ids.forEach((id, i) => S.idx[id] = i); return S;
+  S.ids.forEach((id, i) => S.idx[id] = i);
+  S.T = S.F.map(f => triangulate(S, f));   // each face's triangles, fixed at the base shape; edits pass them on so adding an edge never reshapes the surface
+  return S;
 }
 function addVert(S, p) { const i = S.V.length; S.V.push(p); S.ids.push('n' + (++S.n)); S.idx[S.ids[i]] = i; S.mirror.push(-1); return i; }
 function facesWithV(S, v) { const out = []; S.F.forEach((f, k) => { if (f.includes(v)) out.push(k); }); return out; }
@@ -433,7 +435,9 @@ function edgeIn(f, a, b) { const n = f.length; for (let k = 0; k < n; k++) { con
 function facesWithE(S, a, b) { const out = []; S.F.forEach((f, k) => { if (edgeIn(f, a, b) >= 0) out.push(k); }); return out; }
 function splitEdge(S, a, b, t) {      // new vertex on edge a-b, inserted in every face that has the edge (stays watertight)
   const A = S.V[a], Bv = S.V[b], i = addVert(S, A.map((c, k) => c + (Bv[k] - c) * t));
-  S.F.forEach(f => { const k = edgeIn(f, a, b); if (k >= 0) f.splice(k + 1, 0, i); });
+  S.F.forEach((f, fi) => { const k = edgeIn(f, a, b); if (k < 0) return;
+    const T = (S.T[fi] || triangulate(S, f)).flatMap(t => t.includes(a) && t.includes(b) ? [t.map(x => x === b ? i : x), t.map(x => x === a ? i : x)] : [t]);
+    f.splice(k + 1, 0, i); S.T[fi] = T; });
   return i;
 }
 function sameSet(f, list) { return f.length === list.length && list.every(v => f.includes(v)); }
@@ -461,7 +465,10 @@ function applyCut(S, op) {
   if (!inner.length && ((i0 + 1) % n === i1 || (i1 + 1) % n === i0)) return null;    // already an edge
   const walk = (s, e) => { const o = []; for (let k = s; ; k = (k + 1) % n) { o.push(f[k]); if (k === e) break; } return o; };
   const A = walk(i0, i1).concat(inner.slice().reverse()), Bp = walk(i1, i0).concat(inner);
+  const PT = S.T[F] || triangulate(S, f), inA = PT.filter(t => t.every(x => A.includes(x))), inB = PT.filter(t => t.every(x => Bp.includes(x)));
+  const exact = !inner.length && inA.length === A.length - 2 && inB.length === Bp.length - 2;   // the cut runs along hidden diagonals: same surface
   S.F[F] = A; S.F.push(Bp); S.FC.push(S.FC[F]);
+  S.T[F] = exact ? inA : triangulate(S, A, prefOf(PT)); S.T.push(exact ? inB : triangulate(S, Bp, prefOf(PT)));
   return created;
 }
 // dissolve: remove edge a-b by merging the two faces it separates (never leaves a hole); a vertex left with two
@@ -475,14 +482,15 @@ function applyDissolve(S, op) {
   const walk = (f, s, e) => { const o = [], n = f.length; for (let k = f.indexOf(s); ; k = (k + 1) % n) { o.push(f[k]); if (f[k] === e) break; } return o; };
   const merged = walk(f1, y, x).concat(walk(f2, x, y).slice(1, -1));
   if (new Set(merged).size !== merged.length || merged.length < 3) return false;
-  S.F[fs[0]] = merged; S.F.splice(fs[1], 1); S.FC.splice(fs[1], 1);
+  const pref = prefOf((S.T[fs[0]] || []).concat(S.T[fs[1]] || [])); S.F[fs[0]] = merged; S.F.splice(fs[1], 1); S.FC.splice(fs[1], 1); S.T.splice(fs[1], 1);
+  S.T[fs[0]] = triangulate(S, merged, pref);   // the two faces' own triangles, so the surface stays where it was
   if (op.fix) [a, b].forEach(v => fixLone(S, v)); else for (const v of [a, b]) {   // ops logged before 'fix' replay as they were
     const nb = new Set(); let tri = false;
     S.F.forEach(f => { const k = f.indexOf(v); if (k < 0) return; if (f.length <= 3) tri = true; nb.add(f[(k + 1) % f.length]); nb.add(f[(k - 1 + f.length) % f.length]); });
     if (nb.size !== 2 || tri) continue;
     const [p, q] = [...nb].map(i => S.V[i]), V = S.V[v], u = p.map((c, k) => c - V[k]), w = q.map((c, k) => c - V[k]);
     const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1);
-    if (cos < -Math.cos(Math.PI / 18)) S.F.forEach(f => { const k = f.indexOf(v); if (k >= 0) f.splice(k, 1); });
+    if (cos < -Math.cos(Math.PI / 18)) S.F.forEach((f, fi) => { const k = f.indexOf(v); if (k >= 0) { f.splice(k, 1); S.T[fi] = triangulate(S, f, prefOf(S.T[fi] || [])); } });
   }
   return true;
 }
@@ -494,7 +502,7 @@ function fixLone(S, v) {
   if (nb.size !== 2 || !fs.length) return;
   const [p, q] = [...nb].map(i => S.V[i]), V = S.V[v], u = p.map((c, k) => c - V[k]), w = q.map((c, k) => c - V[k]);
   const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1);
-  if (cos < -Math.cos(Math.PI / 18) && fs.every(k => S.F[k].length > 3)) { fs.forEach(k => { const f = S.F[k]; f.splice(f.indexOf(v), 1); }); return; }
+  if (cos < -Math.cos(Math.PI / 18) && fs.every(k => S.F[k].length > 3)) { fs.forEach(k => { const f = S.F[k]; f.splice(f.indexOf(v), 1); S.T[k] = triangulate(S, f, prefOf(S.T[k] || [])); }); return; }
   const F = fs.reduce((x, k) => S.F[k].length > S.F[x].length ? k : x, fs[0]), f = S.F[F], n = f.length, i0 = f.indexOf(v);
   if (n < 4) return;
   let best = null;
@@ -507,7 +515,8 @@ function fixLone(S, v) {
   if (!best) return;
   const walk = (a, e) => { const o = []; for (let k = a; ; k = (k + 1) % n) { o.push(f[k]); if (k === e) break; } return o; };
   const i1 = (i0 + best.s) % n;
-  S.F[F] = walk(i0, i1); S.F.push(walk(i1, i0)); S.FC.push(S.FC[F]);
+  const pref = prefOf(S.T[F] || []); S.F[F] = walk(i0, i1); S.F.push(walk(i1, i0)); S.FC.push(S.FC[F]);
+  S.T[F] = triangulate(S, S.F[F], pref); S.T.push(triangulate(S, S.F[S.F.length - 1], pref));
 }
 // dissolve_vertex: remove vertex v and every edge touching it; the faces around it merge into one (never a hole)
 function applyDissolveVertex(S, op) {
@@ -522,7 +531,9 @@ function applyDissolveVertex(S, op) {
   do { const c = chain[key]; if (!c) return false; merged.push(...c.slice(0, -1)); key = c[c.length - 1]; used++; } while (key !== first && used <= fs.length);
   if (key !== first || used !== fs.length || new Set(merged).size !== merged.length || merged.length < 3) return false;
   const keep = fs[0], col = S.FC[keep];
-  S.F[keep] = merged; for (const k of fs.slice(1).sort((a, b) => b - a)) { S.F.splice(k, 1); S.FC.splice(k, 1); }
+  const pref = prefOf(fs.flatMap(k => S.T[k] || []));
+  S.F[keep] = merged; for (const k of fs.slice(1).sort((a, b) => b - a)) { S.F.splice(k, 1); S.FC.splice(k, 1); S.T.splice(k, 1); }
+  S.T[keep] = triangulate(S, merged, pref);
   S.FC[fs[0]] = col;
   if (op.fix) { const nbs = new Set(); merged.forEach(u => nbs.add(u)); nbs.forEach(u => fixLone(S, u)); }
   return true;
@@ -567,11 +578,14 @@ function setPos(geo, list) { const a = new Float32Array(list.length * 3); list.f
 function edgesOf(S) { const seen = new Set(), out = []; S.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length], key = a < b ? a + '_' + b : b + '_' + a; if (!seen.has(key)) { seen.add(key); out.push([a, b]); } })); return out; }
 // every face of 4+ corners is split by the cheapest set of diagonals in 3D (min total diagonal length), and no
 // triangle may face against the face's average normal, so curved or concave merged faces don't fold or flatten
-function triangulate(S, f) {
+function prefOf(T) { const o = new Set(); T.forEach(t => t.forEach((a, k) => { const b = t[(k + 1) % 3]; o.add(a < b ? a + '_' + b : b + '_' + a); })); return o; }
+// pref: edges of the triangles the face had before an edit; reusing them (at 2% of their length) keeps the surface where it was
+function triangulate(S, f, pref) {
   const n = f.length; if (n <= 3) return [f.slice()];
   const P = f.map(i => S.V[i]), N = [0, 0, 0];
   P.forEach((a, k) => { const b = P[(k + 1) % n]; N[0] += (a[1] - b[1]) * (a[2] + b[2]); N[1] += (a[2] - b[2]) * (a[0] + b[0]); N[2] += (a[0] - b[0]) * (a[1] + b[1]); });
-  const d = (i, j) => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1], P[i][2] - P[j][2]);
+  const d = (i, j) => { const a = f[i], b = f[j], L = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1], P[i][2] - P[j][2]);
+    return pref && pref.has(a < b ? a + '_' + b : b + '_' + a) ? L * .02 : L; };
   const fold = (i, j, k) => { const u = P[j].map((c, q) => c - P[i][q]), w = P[k].map((c, q) => c - P[i][q]);
     return (u[1] * w[2] - u[2] * w[1]) * N[0] + (u[2] * w[0] - u[0] * w[2]) * N[1] + (u[0] * w[1] - u[1] * w[0]) * N[2] <= 0 ? 1e6 : 0; };
   const C = [], K = [];
@@ -588,7 +602,7 @@ function triangulate(S, f) {
 function refresh() {
   const S = ED.S, tp = [], cols = []; ED.triFace = [];
   ED.diags = [];   // drawn but not real edges: dashed, click one to make it a real edge
-  S.F.forEach((f, fi) => { for (const t of triangulate(S, f)) { tp.push(S.V[t[0]], S.V[t[1]], S.V[t[2]]); ED.triFace.push(fi);
+  S.F.forEach((f, fi) => { if (!S.T[fi] || S.T[fi].length !== f.length - 2) S.T[fi] = triangulate(S, f); for (const t of S.T[fi]) { tp.push(S.V[t[0]], S.V[t[1]], S.V[t[2]]); ED.triFace.push(fi);
     for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3], ia = f.indexOf(a), ib = f.indexOf(b), n = f.length;
       if (n > 4 && (ia + 1) % n !== ib && (ib + 1) % n !== ia) ED.diags.push([a, b, fi]); } } });
   { const ek = new Set(); S.F.forEach(f => f.forEach((x, k) => { const y = f[(k + 1) % f.length]; ek.add(Math.min(x, y) + '_' + Math.max(x, y)); }));
