@@ -100,6 +100,10 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <p class="note" style="margin-top:0">Ctrl+click a vertex or edge to drop a dot. Then click an edge or vertex of a face next to it to cut that face, or click inside the face to add a bend point first. Esc cancels, Backspace removes the last point.</p>
     <div class="kv" id="knifeInfo" style="min-height:0"></div>
     <div class="row" style="margin-top:8px"><button id="bMirror" class="on">Mirror left/right</button><button id="bUndo">Undo</button></div>
+    <h2>Symmetry</h2>
+    <div class="row"><button id="bSymCheck">Verify symmetry</button></div>
+    <div class="row" style="margin-top:6px"><button id="bSymL" title="Keep the cat's left side and rebuild the right side as its mirror">Fix: left → right</button><button id="bSymR" title="Keep the cat's right side and rebuild the left side as its mirror">Fix: right → left</button></div>
+    <div class="kv" id="symInfo" style="min-height:0"></div>
     <h2>Edits</h2>
     <div class="kv" id="editInfo">No edits.</div>
     <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
@@ -415,12 +419,81 @@ function prepMesh(d) {
     d.groups = d.groups || {}; d.frame = d.frame || 'cm; x toward nose, y up, z lateral (+z = right)';
     Object.keys(d.groups).sort((a, b) => GROUP_RANK(a) - GROUP_RANK(b)).forEach(g => d.groups[g].forEach((v, k) => { if (!ids[v]) ids[v] = g + '#' + k; }));
     ids.forEach((v, i) => { if (!v) ids[i] = 'v' + i; });
-    const key = v => v[0].toFixed(3) + ',' + v[1].toFixed(3) + ',' + v[2].toFixed(3), at = {};
-    d.V.forEach((v, i) => at[key(v)] = i);
-    const mirror = d.V.map((v, i) => { const j = at[key([v[0], v[1], -v[2] + 0])]; return j === undefined || j === i || Math.abs(v[2]) < 1e-4 ? -1 : j; });
+    const mirror = d.V.map(() => -1); pairTwins(d.V, mirror, null, LOAD_TOL);
     const pal = {}; for (const k in (d.palette || {})) pal[k] = new THREE.Color(d.palette[k]).convertSRGBToLinear();
     return {d, ids, mirror, pal, FC: d.F.map((f, i) => d.face_colors ? d.face_colors[i] : 'orange')};
   }
+}
+// ---- symmetry. Frame: z = cat's right. A twin is the point at (x, y, -z). Centre points (no twin, |z| < MID_TOL)
+// are their own twin and must sit on z = 0. Twins are paired within a tolerance, so tiny drift never unlinks them.
+const SYM_TOL = .002, LOAD_TOL = .01, MID_TOL = .05, FIX_TOL = .3;   // cm: verify 0.02 mm, load 0.1 mm, centre 0.5 mm, fix 3 mm
+// fill mirror[i] = -1 entries with the nearest unpaired point at the mirrored position (within tol); used: Set or null
+function pairTwins(V, mirror, used, tol) {
+  const free = []; V.forEach((v, i) => { if (mirror[i] < 0 && (!used || used.has(i)) && Math.abs(v[2]) > 1e-6) free.push(i); });
+  const cand = [];
+  for (const i of free) { if (V[i][2] <= 0) continue; const v = V[i];
+    for (const j of free) { const w = V[j]; if (w[2] >= 0) continue;
+      const dd = Math.hypot(v[0] - w[0], v[1] - w[1], v[2] + w[2]); if (dd <= tol) cand.push([dd, i, j]); } }
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  for (const [, i, j] of cand) if (mirror[i] < 0 && mirror[j] < 0) { mirror[i] = j; mirror[j] = i; }
+}
+function twinOf(S, i) { const j = S.mirror[i]; return j >= 0 ? j : Math.abs(S.V[i][2]) < MID_TOL ? i : -1; }
+// symmetrize: rebuild the other side as the mirror of one side (from: 'L' = cat's left, -z; 'R' = cat's right, +z),
+// snap centre points to z = 0. Twins are kept by the mirror map, then by position (FIX_TOL); missing ones are created.
+function applySymmetrize(S, op) {
+  const sg = op.from === 'R' ? 1 : -1, used = new Set(S.F.flat()), created = [];
+  const side = i => S.mirror[i] < 0 && Math.abs(S.V[i][2]) < MID_TOL || S.V[i][2] === 0 ? 0 : Math.sign(S.V[i][2]) * sg;
+  const sd = new Map(); used.forEach(i => sd.set(i, side(i)));
+  const src = [...used].filter(i => sd.get(i) === 1).sort((a, b) => a - b), other = [...used].filter(i => sd.get(i) === -1);
+  const tw = new Map(), taken = new Set();
+  for (const s of src) { const j = S.mirror[s]; if (j >= 0 && sd.get(j) === -1 && !taken.has(j)) { tw.set(s, j); taken.add(j); } }
+  const cand = [];
+  for (const s of src) { if (tw.has(s)) continue; const v = S.V[s];
+    for (const o of other) { if (taken.has(o)) continue; const w = S.V[o], dd = Math.hypot(v[0] - w[0], v[1] - w[1], v[2] + w[2]); if (dd <= FIX_TOL) cand.push([dd, s, o]); } }
+  cand.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  for (const [, s, o] of cand) if (!tw.has(s) && !taken.has(o)) { tw.set(s, o); taken.add(o); }
+  for (const s of src) if (!tw.has(s)) { const v = S.V[s], i = addVert(S, [v[0], v[1], -v[2]]); tw.set(s, i); created.push(S.ids[i]); }
+  used.forEach(i => { if (sd.get(i) === 0) { S.V[i] = [S.V[i][0], S.V[i][1], 0]; S.mirror[i] = -1; } else if (sd.get(i) === -1) S.mirror[i] = -1; });
+  for (const [s, t] of tw) { const v = S.V[s]; S.V[t] = [v[0], v[1], -v[2]]; S.mirror[s] = t; S.mirror[t] = s; }
+  const back = new Map(); for (const [s, t] of tw) back.set(t, s);
+  const m = v => sd.get(v) === 1 ? tw.get(v) : back.has(v) ? back.get(v) : v;
+  const F = [], FC = [], T = [], whole = new Set();   // whole: faces that are already their own mirror
+  S.F.forEach((f, k) => { const ss = f.map(v => sd.has(v) ? sd.get(v) : 0);
+    if (!ss.includes(-1)) { F.push(f); FC.push(S.FC[k]); T.push(S.T[k]); return; }       // source side or centre: keep
+    if (!ss.includes(1)) return;                                                              // other side: rebuilt below
+    // crosses the centre line: rebuilt from its source-side run (centre points kept once), so it is its own mirror
+    const n = f.length, st = ss.findIndex((x, i) => x !== -1 && ss[(i - 1 + n) % n] === -1), run = [];
+    for (let i = 0; i < n; i++) { const v = f[(st + i) % n]; if (ss[(st + i) % n] === -1) break; run.push(v); }
+    if (run.length + ss.filter(x => x === -1).length !== n) { whole.add(F.length); F.push(f); FC.push(S.FC[k]); T.push(S.T[k]); return; }   // more than one run: left as is
+    const mid = v => sd.get(v) === 0, L = run.length;
+    if (L >= 3 && (mid(run[0]) && mid(run[1]) || mid(run[L - 1]) && mid(run[L - 2]))) { F.push(run); FC.push(S.FC[k]); T.push(undefined); return; }   // runs along the centre line: becomes a one-side face, mirrored below
+    const g = run.concat(run.slice().reverse().map(m)).filter((v, i, a) => a.indexOf(v) === i);
+    if (g.length >= 3) { whole.add(F.length); F.push(g); FC.push(S.FC[k]); T.push(undefined); } });
+  const n = F.length;
+  for (let k = 0; k < n; k++) { const f = F[k]; if (whole.has(k) || !f.some(v => sd.get(v) === 1)) continue;
+    F.push(f.map(m).reverse()); FC.push(FC[k]); T.push(T[k] ? T[k].map(t => t.map(m).reverse()) : undefined); }
+  S.F = F; S.FC = FC; S.T = T.map((t, k) => t || triangulate(S, F[k]));
+  return created;
+}
+// math check: every used point has a twin within SYM_TOL (centre points: z within SYM_TOL of 0), every edge's
+// mirror is an edge, every face's mirror is a face. Returns the bad points and edges.
+function checkSym(S) {
+  const used = new Set(S.F.flat()), tw = new Map(), badV = [], why = {}; let worst = 0, worstI = -1;
+  used.forEach(i => { const v = S.V[i], j = S.mirror[i];
+    if (j >= 0 && used.has(j)) { const w = S.V[j], dd = Math.hypot(v[0] - w[0], v[1] - w[1], v[2] + w[2]);
+      if (dd <= SYM_TOL) { tw.set(i, j); return; } if (dd > worst) { worst = dd; worstI = i; } badV.push(i); why[i] = 'twin ' + S.ids[j] + ' off by ' + (dd * 10).toFixed(2) + ' mm'; return; }
+    if (j < 0 && Math.abs(v[2]) < MID_TOL) { if (Math.abs(v[2]) <= SYM_TOL) { tw.set(i, i); return; }
+      badV.push(i); why[i] = 'off the centre line by ' + (Math.abs(v[2]) * 10).toFixed(2) + ' mm'; if (Math.abs(v[2]) > worst) { worst = Math.abs(v[2]); worstI = i; } return; }
+    badV.push(i); why[i] = 'no twin on the other side'; if (worstI < 0 || why[worstI] !== why[i] && worst < 1e9) { worst = 1e9; worstI = i; } });
+  const ek = new Set(edgesOf(S).map(([a, b]) => Math.min(a, b) + '_' + Math.max(a, b))), badE = [];
+  edgesOf(S).forEach(([a, b]) => { const x = tw.get(a), y = tw.get(b); if (x === undefined || y === undefined || !ek.has(Math.min(x, y) + '_' + Math.max(x, y))) badE.push([a, b]); });
+  const fk = new Set(S.F.map(f => f.slice().sort((a, b) => a - b).join(','))); let badF = 0;
+  const nE = badE.length, be = new Set(badE.map(([a, b]) => Math.min(a, b) + '_' + Math.max(a, b)));
+  S.F.forEach(f => { const g = f.map(v => tw.get(v)); if (g.some(x => x === undefined) || !fk.has(g.sort((a, b) => a - b).join(','))) { badF++;   // its outline goes red too
+    f.forEach((a, k) => { const b = f[(k + 1) % f.length], key = Math.min(a, b) + '_' + Math.max(a, b); if (!be.has(key)) { be.add(key); badE.push([a, b]); } }); } });
+  const ec = {}; S.F.forEach(f => f.forEach((a, k) => { const b = f[(k + 1) % f.length], key = Math.min(a, b) + '_' + Math.max(a, b); ec[key] = (ec[key] || 0) + 1; }));
+  const open = Object.keys(ec).filter(k => ec[k] !== 2).map(k => k.split('_').map(Number));   // edges not shared by exactly two faces: holes or folds
+  return {ok: !badV.length && !badE.length && !badF, badV, badE, badF, why, worstI, nV: used.size, nF: S.F.length, open, nE};
 }
 // ---- topology state, rebuilt from the base by replaying the op log
 function freshState(B) {
@@ -451,6 +524,7 @@ function applyCut(S, op) {
   const facesOf = p => p.v ? facesWithV(S, I(p.v)) : facesWithE(S, I(p.e[0]), I(p.e[1]));
   let cand = facesOf(b0).filter(k => facesOf(b1).includes(k));
   if (mid.length) { const fv = mid[0].f.map(I); if (fv.some(x => x === undefined)) return null; cand = cand.filter(k => sameSet(S.F[k], fv)); }
+  else if (op.in) { const fv = op.in.map(I); if (fv.some(x => x === undefined)) return null; cand = cand.filter(k => sameSet(S.F[k], fv)); }   // the face, when the two points share several
   if (cand.length !== 1 && !(cand.length > 1 && !mid.length)) return null;
   const F = cand[0];
   if (b0.e && b1.e && sameSet([I(b0.e[0]), I(b0.e[1])], [I(b1.e[0]), I(b1.e[1])])) return null;
@@ -484,7 +558,7 @@ function applyDissolve(S, op) {
   if (new Set(merged).size !== merged.length || merged.length < 3) return false;
   const pref = prefOf((S.T[fs[0]] || []).concat(S.T[fs[1]] || [])); S.F[fs[0]] = merged; S.F.splice(fs[1], 1); S.FC.splice(fs[1], 1); S.T.splice(fs[1], 1);
   S.T[fs[0]] = triangulate(S, merged, pref);   // the two faces' own triangles, so the surface stays where it was
-  if (op.fix) [a, b].forEach(v => fixLone(S, v)); else for (const v of [a, b]) {   // ops logged before 'fix' replay as they were
+  if (op.fix === 2) (S.pend = S.pend || []).push(a, b); else if (op.fix) [a, b].forEach(v => fixLone(S, v)); else for (const v of [a, b]) {   // ops logged before 'fix' replay as they were
     const nb = new Set(); let tri = false;
     S.F.forEach(f => { const k = f.indexOf(v); if (k < 0) return; if (f.length <= 3) tri = true; nb.add(f[(k + 1) % f.length]); nb.add(f[(k - 1 + f.length) % f.length]); });
     if (nb.size !== 2 || tri) continue;
@@ -496,25 +570,52 @@ function applyDissolve(S, op) {
 }
 // a vertex left with only two edges: dropped if they run straight on (within 10 deg), otherwise joined by a new real
 // edge across its biggest face to the vertex that splits it most evenly (shortest such edge), so it stays editable
-function fixLone(S, v) {
+function lonePlan(S, v, v2) {   // what fixLone would do to v: null, {drop: true} or {F, t} (new edge v-t across face F)
   const fs = facesWithV(S, v), nb = new Set();
   fs.forEach(k => { const f = S.F[k], i = f.indexOf(v); nb.add(f[(i + 1) % f.length]); nb.add(f[(i - 1 + f.length) % f.length]); });
-  if (nb.size !== 2 || !fs.length) return;
+  if (nb.size !== 2 || !fs.length) return null;
   const [p, q] = [...nb].map(i => S.V[i]), V = S.V[v], u = p.map((c, k) => c - V[k]), w = q.map((c, k) => c - V[k]);
   const cos = (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1);
-  if (cos < -Math.cos(Math.PI / 18) && fs.every(k => S.F[k].length > 3)) { fs.forEach(k => { const f = S.F[k]; f.splice(f.indexOf(v), 1); S.T[k] = triangulate(S, f, prefOf(S.T[k] || [])); }); return; }
-  const F = fs.reduce((x, k) => S.F[k].length > S.F[x].length ? k : x, fs[0]), f = S.F[F], n = f.length, i0 = f.indexOf(v);
-  if (n < 4) return;
-  let best = null;
+  if (cos < -Math.cos(Math.PI / 18) && fs.every(k => S.F[k].length > 3)) return {drop: true};
+  const cen = k => S.F[k].reduce((a, i) => [a[0] + S.V[i][0], a[1] + S.V[i][1]], [0, 0]).map(c => c / S.F[k].length);
+  const F = fs.reduce((x, k) => { const d = S.F[k].length - S.F[x].length; if (d) return d > 0 ? k : x;   // ties: by centre x, y (same on both sides)
+    const a = cen(k), b = cen(x); return a[0] > b[0] + 1e-9 || Math.abs(a[0] - b[0]) <= 1e-9 && a[1] > b[1] + 1e-9 ? k : x; }, fs[0]), f = S.F[F], n = f.length, i0 = f.indexOf(v);
+  if (n < 4) return null;
+  let best = null; const selfMir = v2 === v && sameSet(f, f.map(i => twinOf(S, i)));
+
   for (let s = 2; s <= n - 2; s++) {
     const t = f[(i0 + s) % n]; if (facesWithE(S, v, t).length) continue;
+    if (v2 === v && !selfMir && twinOf(S, t) === t) continue;   // centre point: an edge along the centre line can't be mirrored into the twin face
+    if (v2 >= 0 && v2 !== v && t !== v2 && f.includes(v2)) {   // the twin is on this face too: its mirrored edge must not cross this one
+      const u = twinOf(S, t), ju = f.indexOf(u), inA = j => (j - i0 + n) % n <= s; if (u < 0 || u !== t && (ju < 0 || inA(f.indexOf(v2)) !== inA(ju))) continue; }
     const dd = Math.hypot(...S.V[t].map((c, k) => c - V[k])), uneven = Math.abs((s + 1) - (n - s + 1));
     const score = dd * (1 + .25 * uneven) * (Math.min(s + 1, n - s + 1) < 4 && n >= 6 ? 1.5 : 1);
-    if (!best || score < best.score) best = {score, s};
+    const tie = best && Math.abs(score - best.score) <= 1e-9 * (1 + score), P = S.V[t], Q = best && S.V[best.t];
+    if (!best || score < best.score && !tie || tie && (P[0] > Q[0] + 1e-9 || Math.abs(P[0] - Q[0]) <= 1e-9 && P[1] > Q[1])) best = {score, t};
   }
-  if (!best) return;
-  const walk = (a, e) => { const o = []; for (let k = a; ; k = (k + 1) % n) { o.push(f[k]); if (k === e) break; } return o; };
-  const i1 = (i0 + best.s) % n;
+  return best ? {F, t: best.t} : null;
+}
+function dropVert(S, v) { facesWithV(S, v).forEach(k => { const f = S.F[k]; f.splice(f.indexOf(v), 1); S.T[k] = triangulate(S, f, prefOf(S.T[k] || [])); }); }
+function joinTo(S, a, b, mf) { if (a === b || facesWithE(S, a, b).length) return;   // mf: the face to use, by its vertices, if it is there
+  let k = mf ? S.F.findIndex(g => sameSet(g, mf) && g.includes(a) && g.includes(b)) : -1; if (k < 0) k = S.F.findIndex(g => g.includes(a) && g.includes(b)); if (k >= 0) splitFace(S, k, a, b); }
+// sym: the twin is fixed in the same step, as the mirror of v's fix (a centre point joined off the centre line gets both edges)
+function fixLone(S, v, sym) {
+  const v2 = sym ? twinOf(S, v) : -1, plan = lonePlan(S, v, v2); if (!plan) return;
+  const plan2 = v2 >= 0 && v2 !== v ? lonePlan(S, v2, v) : null;
+  if (plan.drop) { dropVert(S, v); if (plan2 && plan2.drop) dropVert(S, v2); return; }
+  const mf = S.F[plan.F].map(i => twinOf(S, i));
+  splitFace(S, plan.F, v, plan.t);
+  if (v2 < 0) return; const u = twinOf(S, plan.t); if (u < 0) return;
+  if (v2 === v) joinTo(S, v, u, mf.includes(-1) ? null : mf); else if (plan2 && !mf.includes(-1)) joinTo(S, v2, u, mf);
+}
+// tidy: after a group of deletes (fix: 2), every point they left with only two edges is fixed, twins together
+function applyTidy(S) {
+  const P = u => S.V[u], list = [...new Set(S.pend || [])].sort((a, b) => P(a)[0] - P(b)[0] || P(a)[1] - P(b)[1] || Math.abs(P(a)[2]) - Math.abs(P(b)[2]) || P(a)[2] - P(b)[2]);
+  S.pend = []; list.forEach(v => fixLone(S, v, true));
+}
+function splitFace(S, F, a, b) {   // new real edge a-b across face F
+  const f = S.F[F], n = f.length, i0 = f.indexOf(a), i1 = f.indexOf(b);
+  const walk = (s, e) => { const o = []; for (let k = s; ; k = (k + 1) % n) { o.push(f[k]); if (k === e) break; } return o; };
   const pref = prefOf(S.T[F] || []); S.F[F] = walk(i0, i1); S.F.push(walk(i1, i0)); S.FC.push(S.FC[F]);
   S.T[F] = triangulate(S, S.F[F], pref); S.T.push(triangulate(S, S.F[S.F.length - 1], pref));
 }
@@ -535,7 +636,7 @@ function applyDissolveVertex(S, op) {
   S.F[keep] = merged; for (const k of fs.slice(1).sort((a, b) => b - a)) { S.F.splice(k, 1); S.FC.splice(k, 1); S.T.splice(k, 1); }
   S.T[keep] = triangulate(S, merged, pref);
   S.FC[fs[0]] = col;
-  if (op.fix) { const nbs = new Set(); merged.forEach(u => nbs.add(u)); nbs.forEach(u => fixLone(S, u)); }
+  if (op.fix === 2) (S.pend = S.pend || []).push(...merged); else if (op.fix) [...new Set(merged)].forEach(u => fixLone(S, u));
   return true;
 }
 function applyMove(S, op) { for (const id in op.d) { const i = S.idx[id]; if (i !== undefined) S.V[i] = S.V[i].map((c, k) => c + op.d[id][k]); } return true; }
@@ -545,12 +646,15 @@ function replay() {
     if (op.op === 'move') { applyMove(S, op); keep.push(op); continue; }
     if (op.op === 'dissolve') { if (applyDissolve(S, op)) keep.push(op); continue; }
     if (op.op === 'dissolve_vertex') { if (applyDissolveVertex(S, op)) keep.push(op); continue; }
+    if (op.op === 'tidy') { applyTidy(S); keep.push(op); continue; }
+    if (op.op === 'symmetrize') { applySymmetrize(S, op); keep.push(op); continue; }
     const made = applyCut(S, op); if (!made) continue; keep.push(op);
     op._made = made;
     if (op.mirror_of !== undefined) { const src = ED.ops[op.mirror_of]; if (src && src._made && src._made.length === made.length)
       made.forEach((id, k) => { const a = S.idx[id], b = S.idx[src._made[k]]; S.mirror[a] = b; S.mirror[b] = a; }); }
   }
-  ED.S = S;
+  pairTwins(S.V, S.mirror, new Set(S.F.flat()), SYM_TOL);   // points that match exactly but were never linked (e.g. a one-sided cut redone by hand)
+  ED.S = S; ED.symBad = null;   // a verify result is only good for the state it checked
   const n = S.V.length, sl = ED.sel;
   const gone = x => x.kind === 'v' ? x.i >= n : x.a >= n || x.b >= n || !S.F.some(f => edgeIn(f, x.a, x.b) >= 0);
   if (sl && gone(sl)) ED.sel = null;
@@ -637,6 +741,7 @@ function overlay() {
     if (K.hover) { const hp = K.hover.pos; ln(ps[ps.length - 1], hp, K.hover.ok ? KN : BAD); pt(hp, K.hover.ok ? KN : BAD); }
   } else if (HOV) pt(HOV.pos, [.85, .85, .85]);
   if (HOVD && !K && !RC) ln(S.V[HOVD.a], S.V[HOVD.b], KN);
+  if (ED.symBad) { ED.symBad.e.forEach(([a, b]) => ln(S.V[a], S.V[b], BAD)); ED.symBad.v.forEach(i => pt(S.V[i], BAD)); }
   setPos(E.ovP.geometry, P); E.ovP.geometry.setAttribute('color', new THREE.Float32BufferAttribute(PC, 3));
   setPos(E.ovL.geometry, L); E.ovL.geometry.setAttribute('color', new THREE.Float32BufferAttribute(LC, 3));
 }
@@ -661,15 +766,15 @@ $('meshPick').onchange = () => {
   loadMeshData(f).then(B => { setEditorMesh(B); setView(mode); }).catch(e => flash('Could not load that mesh: ' + e.message));
 };
 function exportObj() { return {mesh_build: ED.B.d.build_id || null, units: 'cm', frame: ED.B.d.frame,
-  note: 'Replay ops in order on the build. move: add d[id] to that vertex. dissolve: remove edge e and merge its two faces. dissolve_vertex: remove vertex v and its edges, merging the faces around it into one. cut: split the face that holds all pts from the first to the last point (edge points split that edge in every face that has it); new vertices are named n1, n2, ... in creation order.',
+  note: 'Replay ops in order on the build. move: add d[id] to that vertex. dissolve: remove edge e and merge its two faces. dissolve_vertex: remove vertex v and its edges, merging the faces around it into one. cut: split the face that holds all pts (in: the ids of that face, when the ends share several faces) from the first to the last point (edge points split that edge in every face that has it); dissolve / dissolve_vertex with fix: 2 queue the points left with two edges; tidy then fixes them (a new edge across, or dropped if straight), twins together. symmetrize {from: L|R}: keep that side (L = -z, the cat\'s left), snap centre points (|z| < 0.05) to z = 0, rebuild the other side as its mirror (twins by mirror map, then nearest within 0.3; missing ones are new vertices). new vertices are named n1, n2, ... in creation order.',
   ops: ED.ops.map(o => { const c = Object.assign({}, o); delete c._made; return c; })}; }
 function commit(ops) {           // one undo step
   const n0 = ED.ops.length; ED.ops.push(...ops);
   const ok = replay();
   if (!ok) { ED.ops.length = n0; replay(); return false; }
-  ED.groups.push(ops.length); refresh(); meshUI(); return true;
+  ED.groups.push(ops.length); ED.symBad = null; refresh(); meshUI(); return true;
 }
-function undo() { const g = ED && ED.groups.pop(); if (!g) return; ED.ops.length -= g; K = null; replay(); refresh(); meshUI(); }
+function undo() { const g = ED && ED.groups.pop(); if (!g) return; ED.ops.length -= g; K = null; ED.symBad = null; replay(); refresh(); meshUI(); }
 // selection: ED.sel is the last item clicked; Shift+click adds or removes items in ED.extra
 function selItems() { return ED.sel ? [ED.sel, ...ED.extra] : []; }
 function sameItem(x, y) { return x.kind === y.kind && (x.kind === 'v' ? x.i === y.i : sameSet([x.a, x.b], [y.a, y.b])); }
@@ -706,8 +811,8 @@ function meshUI() {
   else { const m = ED.mirrorOn ? selMirror(s) : null;
     $('selInfo').textContent = s.kind === 'v' ? id(s.i) + (m ? '  (+ mirror ' + id(m.i) + ')' : '') + off(s.i)
       : 'edge ' + id(s.a) + ' – ' + id(s.b) + (m ? '  (+ mirror)' : ''); }
-  const cnt = t => ED.ops.filter(o => o.op === t).length, moves = cnt('move'), cuts = cnt('cut'), dis = cnt('dissolve'), dv = cnt('dissolve_vertex');
-  $('editInfo').textContent = ED.ops.length ? moves + ' moves, ' + cuts + ' cuts, ' + dis + ' deleted edges, ' + dv + ' deleted vertices · ' + new Set(S.F.flat()).size + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
+  const cnt = t => ED.ops.filter(o => o.op === t).length, moves = cnt('move'), cuts = cnt('cut'), dis = cnt('dissolve'), dv = cnt('dissolve_vertex'), sy = cnt('symmetrize');
+  $('editInfo').textContent = ED.ops.length ? moves + ' moves, ' + cuts + ' cuts, ' + dis + ' deleted edges, ' + dv + ' deleted vertices' + (sy ? ', ' + sy + ' symmetry fixes' : '') + ' · ' + new Set(S.F.flat()).size + ' vertices, ' + S.F.length + ' faces' : 'No edits.';
   if (mode === 'side') ED.mirrorOn = true;   // always mirrored in Side view
   $('bMirror').classList.toggle('on', ED.mirrorOn); $('bUndo').disabled = !ED.groups.length;
   $('knifeInfo').textContent = RC ? 'Reconnecting: click a vertex on one of the two faces next to the edge (green line). Esc cancels.' : K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
@@ -781,7 +886,7 @@ function kRef(p) { const id = i => ED.S.ids[i];
   if (p.kind === 'e') return {e: [id(p.a), id(p.b)], t: +p.t.toFixed(4)};
   return {f: ED.S.F[p.f].map(id), p: p.pos.map(c => +c.toFixed(3))}; }
 function kMirrorRef(ref) {
-  const S = ED.S, mi = id => { const i = S.idx[id], j = S.mirror[i]; return j >= 0 ? S.ids[j] : null; };
+  const S = ED.S, mi = id => { const j = twinOf(S, S.idx[id]); return j >= 0 ? S.ids[j] : null; };
   if (ref.v) { const m = mi(ref.v); return m ? {v: m} : null; }
   if (ref.e) { const a = mi(ref.e[0]), b = mi(ref.e[1]); return a && b ? {e: [a, b], t: ref.t} : null; }
   const f = ref.f.map(mi); return f.every(x => x) ? {f, p: [ref.p[0], ref.p[1], -ref.p[2]]} : null;
@@ -793,20 +898,31 @@ function kClick(p) {
   // the chain since the last edge / vertex point is one face split
   K.pts.push(p);
   const refs = K.pts.map(kRef), op = {op: 'cut', pts: refs}, ops = [op];
+  if (K.pts.length === 2) { const sh = kFaces(K.pts[0]).filter(f => kFaces(p).includes(f)); if (sh.length > 1) op.in = ED.S.F[sh[0]].map(i => ED.S.ids[i]); }
   if (ED.mirrorOn) {
-    const mr = refs.map(kMirrorRef), onMid = K.pts.some(q => Math.abs(q.pos[2]) < 0.01);
-    if (!onMid && mr.every(x => x)) ops.push({op: 'cut', pts: mr, mirror_of: ED.ops.length});
+    const mr = refs.map(kMirrorRef);
+    if (!mr.every(x => x)) { K = null; flash(NOTWIN); overlay(); return; }
+    const mi = op.in ? idsMirror(op.in) : null; if (mi === undefined) { K = null; flash(NOTWIN); overlay(); return; }
+    if (cutKey(mr) !== cutKey(refs)) ops.push(Object.assign({op: 'cut', pts: mr, mirror_of: ED.ops.length}, op.in ? {in: mi || op.in} : {}));
+    else { const n = refs.length;   // the cut is its own mirror (crosses the centre line): make its second half the exact mirror of its first
+      for (let i = 0; i < n >> 1; i++) refs[n - 1 - i] = mr[i];
+      if (n % 2) { const c = refs[n >> 1]; if (c.f) c.p = [c.p[0], c.p[1], 0]; } }
   }
   K = null;
-  if (!commit(ops) && ops.length > 1 && !commit([op])) flash('That cut is not possible.');
+  if (!commit(ops)) flash(ops.length > 1 ? 'That cut is not possible on both sides.' : 'That cut is not possible.');
   overlay(); meshUI();
 }
+const NOTWIN = 'Part of this has no mirror twin, so it would break symmetry. Run Verify symmetry, then Fix, or turn Mirror off.';
+function cutKey(pts) { return pts.map(p => p.v || (p.e ? 'e' + p.e.slice().sort().join('|') : 'f' + p.f.slice().sort().join('|'))).sort().join(';'); }
 function promoteDiag(p) {   // a dashed diagonal becomes a real edge: a cut from vertex to vertex
   const S = ED.S, op = {op: 'cut', pts: [{v: S.ids[p.a]}, {v: S.ids[p.b]}]}, ops = [op];
+  if (p.f !== undefined && S.F[p.f]) op.in = S.F[p.f].map(i => S.ids[i]);
   if (ED.mirrorOn) { const m = op.pts.map(kMirrorRef);
-    if (m.every(x => x) && !sameSet([m[0].v, m[1].v], [op.pts[0].v, op.pts[1].v])) ops.push({op: 'cut', pts: m, mirror_of: ED.ops.length}); }
+    if (!m.every(x => x)) { HOVD = null; flash(NOTWIN); overlay(); return; }
+    const mi = op.in ? idsMirror(op.in) : null; if (mi === undefined) { HOVD = null; flash(NOTWIN); overlay(); return; }
+    if (!sameSet([m[0].v, m[1].v], [op.pts[0].v, op.pts[1].v])) ops.push(Object.assign({op: 'cut', pts: m, mirror_of: ED.ops.length}, op.in ? {in: mi || op.in} : {})); }
   HOVD = null; ED.sel = null; ED.extra = [];
-  if (!commit(ops) && ops.length > 1 && !commit([op])) flash('That diagonal can\'t become an edge.');
+  if (!commit(ops)) flash('That diagonal can\'t become an edge' + (ops.length > 1 ? ' on both sides.' : '.'));
   overlay(); meshUI();
 }
 function flash(msg) { $('knifeInfo').textContent = msg; setTimeout(() => meshUI(), 1600); }
@@ -841,30 +957,34 @@ renderer.domElement.addEventListener('pointerup', e => {
 // ---- X: delete the selected edge (merge its two faces); R: move one end of it to another vertex of those faces
 let lastPtr = null;
 renderer.domElement.addEventListener('pointermove', e => { const r = renderer.domElement.getBoundingClientRect(); lastPtr = [e.clientX - r.left, e.clientY - r.top]; });
-function idsMirror(ids) { const S = ED.S, out = ids.map(id => { const j = S.mirror[S.idx[id]]; return j >= 0 ? S.ids[j] : null; });
-  return out.every(x => x) && !(out.every(x => ids.includes(x))) ? out : null; }
+function idsMirror(ids) { const S = ED.S, out = ids.map(id => { const j = twinOf(S, S.idx[id]); return j >= 0 ? S.ids[j] : null; });
+  if (!out.every(x => x)) return undefined; return out.every(x => ids.includes(x)) ? null : out; }
 function dissolveSel() {
   if (ED.sel && ED.extra.length) {   // several selected: delete them all as one undo step, else each one that can go
-    const S = ED.S, items = selItems(), groups = items.map(x => { if (x.kind === 'v') { const j = S.mirror[x.i], o = [{op: 'dissolve_vertex', v: S.ids[x.i], fix: 1}];
-        if (ED.mirrorOn && j >= 0) o.push({op: 'dissolve_vertex', v: S.ids[j], fix: 1}); return o; }
-      const ids = [S.ids[x.a], S.ids[x.b]], o = [{op: 'dissolve', e: ids, fix: 1}], m = ED.mirrorOn ? idsMirror(ids) : null; if (m) o.push({op: 'dissolve', e: m, fix: 1}); return o; });
+    const S = ED.S, items = selItems(); let miss = false;
+    const groups = items.map(x => { if (x.kind === 'v') { const j = twinOf(S, x.i), o = [{op: 'dissolve_vertex', v: S.ids[x.i], fix: 2}];
+        if (ED.mirrorOn && j < 0) miss = true; if (ED.mirrorOn && j >= 0 && j !== x.i) o.push({op: 'dissolve_vertex', v: S.ids[j], fix: 2}); return o; }
+      const ids = [S.ids[x.a], S.ids[x.b]], o = [{op: 'dissolve', e: ids, fix: 2}], m = ED.mirrorOn ? idsMirror(ids) : null; if (m === undefined) miss = true; if (m) o.push({op: 'dissolve', e: m, fix: 2}); return o; });
+    if (miss) { flash(NOTWIN); return; }
     const seen = new Set(), ops = []; groups.flat().forEach(o => { const k = o.v || o.e.slice().sort().join('|'); if (!seen.has(k)) { seen.add(k); ops.push(o); } });
-    ED.sel = null; ED.extra = [];
-    if (!commit(ops)) { let bad = 0; for (const o of ops) if (!commit([o])) bad++; if (bad) flash(bad + ' of the selected items couldn\'t be deleted.'); }
+    ED.sel = null; ED.extra = []; ops.push({op: 'tidy'});
+    if (!commit(ops)) { let bad = 0; for (const g of groups) if (!commit(g.concat({op: 'tidy'}))) bad++; if (bad) flash(bad + ' of the selected items couldn\'t be deleted' + (ED.mirrorOn ? ' on both sides.' : '.')); }   // each item with its twin, never one side alone
     overlay(); meshUI(); return;
   }
   const s = ED.sel; if (!s) { flash('Select a vertex or an edge first, then press X to delete it.'); return; }
   if (s.kind === 'v') {
-    const id = ED.S.ids[s.i], j = ED.S.mirror[s.i], ops = [{op: 'dissolve_vertex', v: id, fix: 1}];
-    if (ED.mirrorOn && j >= 0) ops.push({op: 'dissolve_vertex', v: ED.S.ids[j], fix: 1});
+    const id = ED.S.ids[s.i], j = twinOf(ED.S, s.i), ops = [{op: 'dissolve_vertex', v: id, fix: 2}];
+    if (ED.mirrorOn && j < 0) { flash(NOTWIN); return; }
+    if (ED.mirrorOn && j !== s.i) ops.push({op: 'dissolve_vertex', v: ED.S.ids[j], fix: 2}); ops.push({op: 'tidy'});
     ED.sel = null; ED.extra = [];
-    if (!commit(ops) && !(ops.length > 1 && commit([ops[0]]))) flash('That vertex can\'t be deleted: the faces around it would overlap.');
+    if (!commit(ops)) flash('That vertex can\'t be deleted' + (ops.length > 2 ? ' on both sides' : '') + ': the faces around it would overlap.');
     overlay(); meshUI(); return;
   }
-  const ids = [ED.S.ids[s.a], ED.S.ids[s.b]], ops = [{op: 'dissolve', e: ids, fix: 1}], m = ED.mirrorOn ? idsMirror(ids) : null;
-  if (m) ops.push({op: 'dissolve', e: m, fix: 1});
+  const ids = [ED.S.ids[s.a], ED.S.ids[s.b]], ops = [{op: 'dissolve', e: ids, fix: 2}], m = ED.mirrorOn ? idsMirror(ids) : null;
+  if (m === undefined) { flash(NOTWIN); return; }
+  if (m) ops.push({op: 'dissolve', e: m, fix: 2}); ops.push({op: 'tidy'});
   ED.sel = null; ED.extra = [];
-  if (!commit(ops) && !(ops.length > 1 && commit([ops[0]]))) flash('That edge can\'t be deleted: its two faces share more than one edge.');
+  if (!commit(ops)) flash('That edge can\'t be deleted' + (ops.length > 2 ? ' on both sides' : '') + ': its two faces share more than one edge.');
   overlay(); meshUI();
 }
 function startReconnect() {
@@ -881,9 +1001,10 @@ function rcClick(p) {
   if (!p || p.kind !== 'v' || !rcOk(p.i)) { flash('Click a vertex on one of the two faces next to the edge (the line turns green).'); return; }
   const S = ED.S, id = i => S.ids[i], e = [id(RC.fixed), id(RC.moving)], c = id(p.i);
   const ops = [{op: 'dissolve', e}, {op: 'cut', pts: [{v: e[0]}, {v: c}]}];
-  if (ED.mirrorOn) { const m = idsMirror([e[0], e[1], c]); if (m) ops.push({op: 'dissolve', e: [m[0], m[1]]}, {op: 'cut', pts: [{v: m[0]}, {v: m[2]}]}); }
+  if (ED.mirrorOn) { const m = idsMirror([e[0], e[1], c]); if (m === undefined) { RC = null; flash(NOTWIN); overlay(); return; }
+    if (m) ops.push({op: 'dissolve', e: [m[0], m[1]]}, {op: 'cut', pts: [{v: m[0]}, {v: m[2]}]}); }
   RC = null; ED.sel = null; ED.extra = [];
-  if (!commit(ops) && !(ops.length > 2 && commit(ops.slice(0, 2)))) flash('That reconnection is not possible.');
+  if (!commit(ops)) flash('That reconnection is not possible' + (ops.length > 2 ? ' on both sides.' : '.'));
   overlay(); meshUI();
 }
 // ---- export: the edited mesh as OBJ or JSON, for another model to use (the animator keeps the model build)
@@ -1007,8 +1128,11 @@ renderer.domElement.addEventListener('pointerdown', e => {
 function endStroke() {
   if (!BR || !BR.held) return; BR.held = false;
   const S = ED.S, st = BR.stroke, d = {}; BR.stroke = null;
-  S.V.forEach((p, i) => { const o = p.map((c, k) => +(c - st.start[i][k]).toFixed(4)); if (o.some(x => Math.abs(x) > 1e-4)) d[S.ids[i]] = o; });
-  S.V.forEach((p, i) => S.V[i] = st.start[i]);
+  const dl = S.V.map((p, i) => p.map((c, k) => c - st.start[i][k]));
+  S.V.forEach((p, i) => S.V[i] = st.start[i]);   // back to the start first: twins are judged from where the stroke began
+  if (ED.mirrorOn) dl.forEach((o, i) => { const j = twinOf(S, i); if (j === i) o[2] = -st.start[i][2];   // centre: on z = 0
+    else if (j > i) { const a = (o[0] + dl[j][0]) / 2, b = (o[1] + dl[j][1]) / 2, c = (o[2] - dl[j][2]) / 2; dl[i] = [a, b, c]; dl[j] = [a, b, -c]; } });   // twins: same move, mirrored
+  dl.forEach((p, i) => { const o = p.map(c => +c.toFixed(4)); if (o.some(x => Math.abs(x) > 1e-4) || ED.mirrorOn && twinOf(S, i) === i && st.start[i][2]) d[S.ids[i]] = o; });
   if (Object.keys(d).length) commit([{op: 'move', d}]); else { refresh(); meshUI(); }
 }
 renderer.domElement.addEventListener('pointerup', e => { if (e.button === 0) endStroke(); });
@@ -1023,7 +1147,7 @@ function brushTick(dt) {
     for (const c of centres) { const dd = Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]); if (dd < rad) best = Math.max(best, .5 * (1 + Math.cos(Math.PI * dd / rad))); }
     if (best > 0) { w[i] = Math.min(.9, best * k0); any = true; } });
   if (!any) return;
-  const onMid = i => Math.abs(BR.stroke.start[i][2]) < 1e-3 && ED.mirrorOn;
+  const onMid = i => ED.mirrorOn && twinOf(S, i) === i;
   const pass = lam => { const nv = S.V.map(p => p.slice());
     S.V.forEach((p, i) => { if (!w[i] || !nb[i].length) return; const avg = [0, 0, 0];
       nb[i].forEach(j => { avg[0] += S.V[j][0]; avg[1] += S.V[j][1]; avg[2] += S.V[j][2]; });
@@ -1047,10 +1171,11 @@ function moveSel(h, vv, step) {
   const dV = new THREE.Vector3(); if (h) dV.setComponent(hx, h * hs * step); if (vv) dV.setComponent(vx, vv * vs * step);
   const dm = v2m(dV).map(c => +c.toFixed(3)), S = ED.S, d = {};
   const vs_ = selVerts(), done = new Set();
+  if (ED.mirrorOn && vs_.some(i => twinOf(S, i) < 0)) { flash(NOTWIN); return; }
   for (const i of vs_) { if (done.has(i)) continue; done.add(i);
-    const j = ED.mirrorOn ? S.mirror[i] : -1, onMid = ED.mirrorOn && Math.abs(S.V[i][2]) < 1e-4;
-    d[S.ids[i]] = onMid ? [dm[0], dm[1], 0] : dm;                       // centre-line points stay on the centre line
-    if (j >= 0 && !done.has(j)) { done.add(j); d[S.ids[j]] = [dm[0], dm[1], -dm[2]]; } }   // a selected point and its twin stay mirrored
+    const j = ED.mirrorOn ? twinOf(S, i) : -1, onMid = j === i;
+    d[S.ids[i]] = onMid ? [dm[0], dm[1], -S.V[i][2]] : dm;               // centre-line points stay on (snap to) the centre line
+    if (j >= 0 && j !== i && !done.has(j)) { done.add(j); d[S.ids[j]] = [dm[0], dm[1], -dm[2]]; } }   // a selected point and its twin stay mirrored
   commit([{op: 'move', d}]);
   overlay();
 }
@@ -1073,6 +1198,21 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => { if (HOV && !(e.ctrlKey || e.metaKey)) { HOV = null; if (E) overlay(); } });
 $('bMirror').onclick = () => { if (mode === 'side') { flash('Mirror stays on in Side view.'); return; } ED.mirrorOn = !ED.mirrorOn; overlay(); meshUI(); };
 $('bUndo').onclick = undo;
+function verifySym() {
+  const r = checkSym(ED.S), S = ED.S;
+  const be = r.badE.concat(r.open);   // red: bad points, plus the ends of bad edges so small spots still show
+  ED.symBad = r.ok && !r.open.length ? null : {v: [...new Set(r.badV.concat(be.flat()))], e: be};
+  $('symInfo').textContent = (r.ok ? 'YES: symmetric. ' + r.nV + ' points, ' + r.nF + ' faces, all twins within 0.02 mm.'
+    : 'NO: ' + r.badV.length + ' points, ' + r.nE + ' edges, ' + r.badF + ' faces break symmetry (red).' + (r.worstI >= 0 ? '\nworst: ' + S.ids[r.worstI] + ', ' + r.why[r.worstI] : ''))
+    + (r.open.length ? '\nAlso ' + r.open.length + ' edges are open or folded (not between exactly two faces), in red.' : '');
+  overlay(); return r;
+}
+function fixSym(from) {
+  if (BR) setBrush(false); K = null; RC = null; ED.sel = null; ED.extra = [];
+  if (!commit([{op: 'symmetrize', from}])) { $('symInfo').textContent = 'Fix failed.'; return; }
+  const r = verifySym(); if (r.ok) $('symInfo').textContent = 'Fixed from the ' + (from === 'L' ? 'left' : 'right') + ' side. ' + $('symInfo').textContent + ' Ctrl+Z undoes it.';
+}
+$('bSymCheck').onclick = verifySym; $('bSymL').onclick = () => fixSym('L'); $('bSymR').onclick = () => fixSym('R');
 $('bDel').onclick = () => dissolveSel();
 $('bRec').onclick = () => startReconnect();
 $('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; ED.extra = []; replay(); refresh(); meshUI(); };
