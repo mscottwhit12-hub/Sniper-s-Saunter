@@ -20,6 +20,7 @@ header h1{font-size:15px;font-weight:600;margin:0;white-space:nowrap}
 header select{margin-left:auto;max-width:220px}
 #view{position:relative;background:#2b2d31}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+#view canvas[hidden]{display:none}
 #hud{position:absolute;left:12px;bottom:10px;color:var(--mute);font-size:12px;pointer-events:none}
 #load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
 aside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:6px 14px 20px}
@@ -59,9 +60,10 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
 </head>
 <body>
 <div id="app">
-  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button></div><select id="model" aria-label="Model"></select></header>
-  <div id="view"><div id="load">Loading model…</div><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
+  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button><button data-m="head">Head</button></div><select id="model" aria-label="Model"></select></header>
+  <div id="view"><div id="load">Loading model…</div><canvas id="headCv" hidden style="z-index:2"></canvas><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
   <aside>
+    <div id="viewPanel">
     <h2>View</h2>
     <div class="seg" id="views">
       <button data-v="free" class="on">Free</button><button data-v="side">Side</button><button data-v="front">Front</button><button data-v="top">Top</button>
@@ -69,6 +71,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Display</h2>
     <div class="seg seg3">
       <button id="bSolid" class="on">Solid</button><button id="bWire">Wire</button><button id="bSkel">Skeleton</button>
+    </div>
     </div>
     <div id="animPanel">
     <h2>Clip</h2>
@@ -148,6 +151,33 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Keys</h2>
     <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint (the last one picked is the one the Pose sliders bend)</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span></div>
     <p class="note">View only. These are the weights in the rig the Animate tab uses; nothing here changes them.</p>
+    </div>
+    <div id="headPanel" hidden>
+    <h2>Head view</h2>
+    <div class="seg seg3" id="hViews"><button data-hv="side" class="on">Side</button><button data-hv="front">Front</button><button data-hv="top">Top</button></div>
+    <h2>Trace</h2>
+    <div class="seg" id="hTraces" style="grid-template-columns:repeat(2,minmax(0,1fr))"></div>
+    <p class="note" id="hTip"></p>
+    <div class="row" style="margin-top:6px"><button id="hClear">Clear this trace</button><button id="hUndo">Undo</button></div>
+    <div class="row" style="margin-top:6px"><button id="hSeed" title="Replace the three head outlines with the outline of the current mesh's head, to drag into shape">Seed outlines from mesh</button></div>
+    <h2>Photo</h2>
+    <div class="row"><button id="hLoad">Load photo…</button><button id="hFit">Fit: 2 points</button><button id="hDef">Default</button></div>
+    <input type="file" id="hFile" accept="image/*" hidden>
+    <label for="hOp">Opacity</label><input id="hOp" type="range" min="0" max="100" value="60">
+    <p class="note">Each view has its own photo. Fit: click a spot on the photo, then where it belongs on the mesh, twice. That scales, moves and straightens the photo.</p>
+    <h2>Neck and build</h2>
+    <label for="hNeck">Neck cut at x = <span id="hNeckV"></span> cm</label><input id="hNeck" type="range" min="-25" max="-2" step="0.1">
+    <label for="hGap">Neck seam <span id="hGapV"></span> cm</label><input id="hGap" type="range" min="0.3" max="3" step="0.1">
+    <label for="hRings">Rings, neck to nose <span id="hRingsV"></span></label><input id="hRings" type="range" min="6" max="24" step="1">
+    <label for="hK">Segments per half ring <span id="hKV"></span></label><input id="hK" type="range" min="4" max="16" step="1">
+    <div class="kv" id="hInfo"></div>
+    <div class="row" style="margin-top:8px"><button id="hAttach">Attach head → Mesh edit</button></div>
+    <p class="note">The orange wire is the new head. Attach cuts the Mesh edit mesh (with your edits) at the neck line, drops the old head and joins this one, then opens the result in Mesh edit. Your current mesh and edits are not changed; Save project there to keep the result.</p>
+    <h2>Traces file</h2>
+    <div class="row"><button id="hCopy">Copy traces</button><button id="hPaste">Paste traces</button></div>
+    <textarea id="hText" hidden aria-label="Traces"></textarea>
+    <h2>Keys</h2>
+    <div class="keys"><kbd>Click</kbd><span>add a point to the selected trace (on a line: insert there)</span><kbd>Drag</kbd><span>move a point, or the dashed neck line</span><kbd>X</kbd><span>delete the point under the cursor</span><kbd>Backspace</kbd><span>delete the last point</span><kbd>Right-drag</kbd><span>pan</span><kbd>Wheel</kbd><span>zoom</span><kbd>Ctrl+Z</kbd><span>undo</span></div>
     </div>
     <div id="refPanel">
     <h2>Reference</h2>
@@ -820,6 +850,7 @@ function meshUI() {
 }
 function setTab(m) {
   const on = m === 'mesh';
+  headMode = m === 'head'; $('headPanel').hidden = !headMode; $('viewPanel').hidden = headMode; $('refPanel').hidden = headMode; HC.hidden = !headMode;
   if (!on && BR) setBrush(false);
   if (weightMode && m !== 'weight') weightsOff();
   meshMode = on; weightMode = m === 'weight';
@@ -832,6 +863,7 @@ function setTab(m) {
   else if (M) $('hud').textContent = 'Rig version ' + M.note.slice(4) + '   Drag to orbit, right-drag to pan, wheel to zoom';
   (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
     .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
+  if (headMode) { $('animPanel').hidden = true; $('model').hidden = true; headOn(); }
 }
 for (const b of $('tabs').children) b.onclick = () => setTab(b.dataset.m);
 // ---- picking: nearest visible vertex (10 px), else edge (8 px), else the face under the cursor
@@ -1422,6 +1454,335 @@ $('wClear').onclick = () => { W.sel = []; if (W.flex) restPose(); recolor(); wei
 $('wFlex').onclick = () => { W.flex = !W.flex; if (W.flex && clip) { $('clip').value = -1; pickClip(); } if (!W.flex) restPose(); weightsUI(); };
 for (const b of document.querySelectorAll('[data-ax]')) b.onclick = () => { W.ax = b.dataset.ax; weightsUI(); };
 $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && clip) { W.flex = false; weightsUI(); } });
+// ---- Head tab: trace the head on close-up side / front / top photos, loft a new head from the outlines, cut a
+// socket in the Mesh edit mesh at the neck plane (x = neck) and bridge the head onto it. 2D view coords (h, v) in cm:
+// side (x, y), front (-z, y), top (z, x) — the same screen axes as the 3D Side / Front / Top views.
+let headMode = false;
+const HC = $('headCv'), hctx = HC.getContext('2d');
+const HTR = {side: [['head', 'Head outline'], ['ear', 'Ear']], front: [['head', 'Head, one half'], ['ear', 'Ear']], top: [['head', 'Head, one half']]};
+const HALF = (view, k) => k === 'head' && view !== 'side';   // open polylines from the centre line round one side
+const HREF = {side: ['refs/side_mesh.jpg', 50.1, [12.1, 20.3]], front: ['refs/front.jpg', 36, [0, 16]], top: ['refs/top_good.jpg', 62, [0, 13]]};
+const HTIP = {side: 'Trace the whole head profile (closed) and one ear. The neck line (dashed) is where the body is cut; drag it.',
+  front: 'Trace one half of the face from the top of the skull (centre) round the cheek to the chin (centre), without the ears; then one ear. Both mirror.',
+  top: 'Trace one half of the head seen from above, from the nose (centre) back to the neck, without the ears. It mirrors.'};
+const H = {view: 'side', cam: {side: {c: [-6, 25], s: 0}, front: {c: [0, 25], s: 0}, top: {c: [0, -6], s: 0}},
+  tr: {side: {head: [], ear: []}, front: {head: [], ear: []}, top: {head: []}}, act: {side: 'head', front: 'head', top: 'head'},
+  neck: -13, gap: 1, rings: 14, K: 10, fit: {}, img: {}, op: .6, undo: [], drag: null, hov: null, fitStep: -1, fitPts: [], body: null, head: null};
+try { const s = JSON.parse(localStorage.getItem('sniper-head') || 'null');
+  if (s) for (const k of ['tr', 'act', 'neck', 'gap', 'rings', 'K', 'fit', 'op']) if (s[k] !== undefined) H[k] = s[k]; } catch (e) {}
+function hSave() { try { localStorage.setItem('sniper-head', JSON.stringify({tr: H.tr, act: H.act, neck: H.neck, gap: H.gap, rings: H.rings, K: H.K, fit: H.fit, op: H.op})); } catch (e) {} }
+function hPush() { H.undo.push(JSON.stringify(H.tr)); if (H.undo.length > 100) H.undo.shift(); }
+const cmul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]], csub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const cdiv = (a, b) => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+function hImg(view) {   // the view's photo: the user's (kept in localStorage) or the default reference
+  if (H.img[view]) return H.img[view];
+  const im = new Image(); H.img[view] = im; let src = HREF[view][0];
+  try { const u = localStorage.getItem('sniper-head-img-' + view); if (u) { src = u; im.user = true; } } catch (e) {}
+  im.onload = () => hDraw(); im.src = src; return im;
+}
+function defFit(view, im) {   // pixel (px, py) -> cm: h + i v = a * (px - i py) + b
+  let hcm = 30, c = H.cam[view].c;
+  if (!im.user) { if (!H.body) return null;   // the 3D views' reference fits are in world metres; the editor centres the mesh
+    const xs = H.body.V.map(p => p[0]), ys = H.body.V.map(p => p[1]), xOff = TARGET.z * 100 - (Math.min(...xs) + Math.max(...xs)) / 2, y0 = Math.min(...ys), r = HREF[view];
+    hcm = r[1]; c = view === 'side' ? [r[2][0] - xOff, r[2][1] + y0] : view === 'front' ? [r[2][0], r[2][1] + y0] : [r[2][0], r[2][1] - xOff]; }
+  const k = hcm / im.naturalHeight;
+  return {a: [k, 0], b: [c[0] - k * im.naturalWidth / 2, c[1] + k * im.naturalHeight / 2]};
+}
+// --- 2D view transform
+function hSize() { const r = HC.getBoundingClientRect(); return [r.width, r.height]; }
+function hScale(view) { const c = H.cam[view]; if (!c.s) { const [w, hh] = hSize(); c.s = Math.min(w, hh) / 32; } return c.s; }
+function toS(p, view = H.view) { const [w, hh] = hSize(), c = H.cam[view], s = hScale(view); return [w / 2 + (p[0] - c.c[0]) * s, hh / 2 - (p[1] - c.c[1]) * s]; }
+function toC(x, y) { const [w, hh] = hSize(), c = H.cam[H.view], s = hScale(H.view); return [c.c[0] + (x - w / 2) / s, c.c[1] - (y - hh / 2) / s]; }
+const proj = {side: p => [p[0], p[1]], front: p => [-p[2], p[1]], top: p => [p[2], p[0]]};
+// --- geometry helpers (2D)
+function crossAt(poly, closed, axis, val) {   // values of the other coordinate where the polyline crosses axis = val
+  const out = [], n = poly.length, o = 1 - axis;
+  for (let i = 0; i < (closed ? n : n - 1); i++) { const p = poly[i], q = poly[(i + 1) % n];
+    if ((p[axis] - val) * (q[axis] - val) > 0 || p[axis] === q[axis]) continue;
+    const t = (val - p[axis]) / (q[axis] - p[axis]); if (t < 0 || t > 1) continue; out.push(p[o] + t * (q[o] - p[o])); }
+  return out;
+}
+function rayMax(poly, th) {   // furthest hit of the ray from the origin at angle th (0 = up, pi/2 = +u) on a closed polygon
+  const d = [Math.sin(th), Math.cos(th)]; let best = 0;
+  for (let i = 0; i < poly.length; i++) { const p = poly[i], q = poly[(i + 1) % poly.length], e = [q[0] - p[0], q[1] - p[1]];
+    const den = d[0] * e[1] - d[1] * e[0]; if (Math.abs(den) < 1e-12) continue;
+    const t = (p[0] * e[1] - p[1] * e[0]) / den, u = (p[0] * d[1] - p[1] * d[0]) / den;
+    if (t > 0 && u >= -1e-9 && u <= 1 + 1e-9) best = Math.max(best, t); }
+  return best;
+}
+function hull(P) {
+  const p = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function halfOf(pts, from) {   // one half of a mirrored outline: from the centre-line top (or nose) round the +h side to the other end
+  const hl = hull(pts.flatMap(p => [[Math.abs(p[0]), p[1]], [-Math.abs(p[0]), p[1]]]));
+  const vs = hl.map(p => p[1]), top = Math.max(...vs), bot = Math.min(...vs), yc = (top + bot) / 2;
+  const side = hl.filter(p => p[0] > .05).map(p => [+p[0].toFixed(2), +p[1].toFixed(2), Math.atan2(p[0], p[1] - yc)]).sort((a, b) => a[2] - b[2]);
+  return [[0, +top.toFixed(2)], ...side.map(p => [p[0], p[1]]), [0, +bot.toFixed(2)]];
+}
+// --- loft the head: stations x from the neck seam to the nose, each a ring scaled from the front outline to the side
+// profile's height and the top outline's width; ears come from the front ear, clipped to the side ear's height
+function buildHead() {
+  const T = H.tr, sh = T.side.head, fh = T.front.head, th = T.top.head;
+  if (sh.length < 3) return {err: 'Trace the side head outline (3+ points).'};
+  if (fh.length < 2) return {err: 'Trace one half of the front head outline (2+ points).'};
+  let fu = fh.map(p => [Math.abs(p[0]), p[1]]); fu[0] = [0, fu[0][1]]; fu[fu.length - 1] = [0, fu[fu.length - 1][1]];
+  const W = Math.max(...fu.map(p => p[0])), Yt = Math.max(...fu.map(p => p[1])), Yb = Math.min(...fu.map(p => p[1])), yc = (Yt + Yb) / 2, hh = (Yt - Yb) / 2;
+  if (W < .1 || hh < .1) return {err: 'The front outline is too small.'};
+  const nrm = p => [p[0] / W, (p[1] - yc) / hh];
+  const fpoly = fu.map(nrm).concat(fu.slice(1, -1).reverse().map(p => nrm([-p[0], p[1]])));
+  const ef = T.front.ear.length >= 3 && T.side.ear.length >= 3 ? T.front.ear.map(p => nrm([Math.abs(p[0]), p[1]])) : null;
+  const xTip = Math.max(...sh.map(p => p[0])), tipP = sh.find(p => p[0] === xTip), x0 = H.neck + H.gap;
+  if (x0 >= xTip - 1) return {err: 'The neck line is in front of the nose: drag it back.'};
+  // ring angles: uniform, plus the ear's corners so the tip is not cut off
+  let ang = []; for (let k = 0; k <= H.K; k++) ang.push(Math.PI * k / H.K);
+  if (ef) for (const p of ef) { const a = Math.atan2(p[0], p[1]); if (a > .05 && a < Math.PI - .05 && ang.every(b => Math.abs(b - a) > .07)) ang.push(a); }
+  ang.sort((a, b) => a - b); const K = ang.length - 1;
+  const NS = H.rings, x1 = xTip - (xTip - x0) / (NS * 2), V = [], rings = [];
+  for (let i = 0; i < NS; i++) {
+    const x = x0 + (x1 - x0) * i / (NS - 1), ys = crossAt(sh, true, 0, x);
+    if (ys.length < 2) return {err: 'The side outline does not reach x = ' + x.toFixed(1) + ' cm: it must run from the neck to the nose.'};
+    const yt = Math.max(...ys), yb = Math.min(...ys), ycs = (yt + yb) / 2, hs = (yt - yb) / 2;
+    const ws = th.length >= 2 ? crossAt(th, false, 1, x).map(Math.abs) : [];
+    const w = Math.max(.15, ws.length ? Math.max(...ws) : W * hs / hh);
+    const es = ef ? crossAt(T.side.ear, true, 0, x) : [], eT = es.length ? Math.max(...es) : null;
+    const pt = th0 => { const r = rayMax(fpoly, th0), ph = [r * Math.sin(th0) * w, ycs + r * Math.cos(th0) * hs];
+      if (eT !== null) { const re = rayMax(ef, th0);
+        if (re > r) { const pe = [re * Math.sin(th0) * w, ycs + re * Math.cos(th0) * hs];
+          const t = pe[1] > ph[1] + 1e-6 ? Math.max(0, Math.min(1, (eT - ph[1]) / (pe[1] - ph[1]))) : 1;
+          return [ph[0] + (pe[0] - ph[0]) * t, ph[1] + (pe[1] - ph[1]) * t]; } }
+      return ph; };
+    const half = ang.map(a => { const p = pt(a); return V.push([x, p[1], Math.abs(a) < 1e-9 || Math.abs(a - Math.PI) < 1e-9 ? 0 : p[0]]) - 1; });
+    const ring = half.slice(); for (let k = K - 1; k >= 1; k--) { const q = V[half[k]]; ring.push(V.push([q[0], q[1], -q[2]]) - 1); }
+    rings.push(ring);
+  }
+  const tip = V.push([xTip, tipP[1], 0]) - 1, F = [], N = 2 * K;
+  for (let i = 0; i + 1 < NS; i++) for (let k = 0; k < N; k++) F.push([rings[i][k], rings[i + 1][k], rings[i + 1][(k + 1) % N], rings[i][(k + 1) % N]]);
+  for (let k = 0; k < N; k++) F.push([rings[NS - 1][k], tip, rings[NS - 1][(k + 1) % N]]);
+  return {V, F, ring0: rings[0], K};
+}
+// --- socket: drop the head part of the body in front of x = neck, clip the faces the plane crosses, return the open loop
+function cutSocket(B, xn) {
+  const V = B.V.map(p => p.slice()), d = V.map(p => { const s = p[0] - xn; return Math.abs(s) < 1e-6 ? -1e-6 : s; });
+  let nose = 0; V.forEach((p, i) => { if (p[0] > V[nose][0]) nose = i; });
+  if (d[nose] <= 0) return {err: 'The neck line is in front of the mesh\'s nose.'};
+  const ek = (a, b) => a < b ? a + ',' + b : b + ',' + a, eF = {};
+  B.F.forEach((f, fi) => f.forEach((a, k) => { const key = ek(a, f[(k + 1) % f.length]); (eF[key] = eF[key] || []).push(fi); }));
+  const front = B.F.map(f => f.every(v => d[v] > 0)), inHead = B.F.map(() => false), hv = new Set(), q = [];
+  B.F.forEach((f, fi) => { if (front[fi] && f.includes(nose)) { inHead[fi] = true; q.push(fi); } });
+  while (q.length) { const fi = q.pop(), f = B.F[fi]; f.forEach(v => hv.add(v));
+    f.forEach((a, k) => { for (const g of eF[ek(a, f[(k + 1) % f.length])]) if (front[g] && !inHead[g]) { inHead[g] = true; q.push(g); } }); }
+  const cut = {}, F = [];
+  B.F.forEach((f, fi) => {
+    if (inHead[fi]) return;
+    const cross = f.some(v => d[v] > 0) && f.some(v => d[v] <= 0) && f.some(v => d[v] > 0 && hv.has(v));
+    if (!cross) { F.push(f.slice()); return; }
+    const out = [];
+    f.forEach((a, k) => { const b = f[(k + 1) % f.length];
+      if (d[a] <= 0) out.push(a);
+      if ((d[a] > 0) !== (d[b] > 0)) { const key = ek(a, b);
+        if (cut[key] === undefined) { const t = d[a] / (d[a] - d[b]); cut[key] = V.push(V[a].map((c, j) => c + (V[b][j] - c) * t)) - 1; V[cut[key]][0] = xn; }
+        out.push(cut[key]); } });
+    if (out.length >= 3) F.push(out);
+  });
+  // boundary edges lying on the plane, chained into loops; the longest is the socket
+  const cnt = {}; F.forEach(f => f.forEach((a, k) => { const key = ek(a, f[(k + 1) % f.length]); cnt[key] = (cnt[key] || 0) + 1; }));
+  const on = i => Math.abs(V[i][0] - xn) < 1e-4, adj = {};
+  for (const key in cnt) if (cnt[key] === 1) { const [a, b] = key.split(',').map(Number); if (on(a) && on(b)) { (adj[a] = adj[a] || []).push(b); (adj[b] = adj[b] || []).push(a); } }
+  const seen = new Set(); let loop = null;
+  for (const s in adj) { const s0 = +s; if (seen.has(s0)) continue;
+    const L = [s0]; seen.add(s0); let prev = -1, cur = s0, closed = false;
+    for (;;) { const nx = (adj[cur] || []).find(n => n !== prev && (!seen.has(n) || (n === s0 && L.length > 2)));
+      if (nx === undefined) break; if (nx === s0) { closed = true; break; } L.push(nx); seen.add(nx); prev = cur; cur = nx; }
+    if (closed && (!loop || L.length > loop.length)) loop = L; }
+  if (!loop) return {err: 'The neck line does not cut the mesh in one clean ring. Move it a little.'};
+  return {V, F, loop};
+}
+function halfChains(loop, V) {   // the loop split at its top and bottom centre points: [+z half, -z half], each top -> bottom
+  const c = loop.filter(i => Math.abs(V[i][2]) < .01);
+  if (c.length < 2) return null;
+  const top = c.reduce((a, b) => V[b][1] > V[a][1] ? b : a), bot = c.reduce((a, b) => V[b][1] < V[a][1] ? b : a);
+  const n = loop.length, it = loop.indexOf(top), walk = dir => { const o = []; for (let k = 0, i = it; k <= n; k++, i = (i + dir + n) % n) { o.push(loop[i]); if (loop[i] === bot) return o; } return null; };
+  const a = walk(1), b = walk(-1); if (!a || !b) return null;
+  const mz = ch => ch.reduce((s, i) => s + V[i][2], 0);
+  return mz(a) >= mz(b) ? [a, b] : [b, a];
+}
+function bridge(A, B, V, F) {   // faces between two chains with shared start / end, matched by arc length
+  const par = ch => { const t = [0]; for (let i = 1; i < ch.length; i++) t.push(t[i - 1] + Math.hypot(V[ch[i]][1] - V[ch[i - 1]][1], V[ch[i]][2] - V[ch[i - 1]][2])); return t.map(x => x / (t[t.length - 1] || 1)); };
+  const ta = par(A), tb = par(B); let i = 0, j = 0;
+  while (i < A.length - 1 || j < B.length - 1) {
+    const na = i < A.length - 1 ? ta[i + 1] : 2, nb = j < B.length - 1 ? tb[j + 1] : 2, step = Math.min(na - ta[i], nb - tb[j]);
+    if (Math.abs(na - nb) < .35 * step) { F.push([A[i], A[i + 1], B[j + 1], B[j]]); i++; j++; }
+    else if (na < nb) { F.push([A[i], A[i + 1], B[j]]); i++; }
+    else { F.push([A[i], B[j + 1], B[j]]); j++; }
+  }
+}
+function orient(F, nFixed) {   // flip faces so every shared edge runs both ways; faces [0, nFixed) keep their winding
+  const ek = (a, b) => a < b ? a + ',' + b : b + ',' + a, eF = {};
+  F.forEach((f, fi) => f.forEach((a, k) => { const key = ek(a, f[(k + 1) % f.length]); (eF[key] = eF[key] || []).push(fi); }));
+  const done = F.map((f, i) => i < nFixed), q = []; for (let i = 0; i < nFixed; i++) q.push(i);
+  while (q.length) { const fi = q.pop(), f = F[fi];
+    f.forEach((a, k) => { const b = f[(k + 1) % f.length];
+      for (const g of eF[ek(a, b)]) { if (done[g]) continue; const h = F[g], m = h.indexOf(a);
+        if (h[(m + 1) % h.length] === b) h.reverse(); done[g] = true; q.push(g); } }); }
+  return done.every(Boolean);
+}
+function attachHead() {
+  const hd = buildHead(); if (hd.err) return hd.err;
+  const B = editedMesh(), S = cutSocket(B, H.neck); if (S.err) return S.err;
+  const ch = halfChains(S.loop, S.V); if (!ch) return 'The neck ring has no points on the centre line. Run Verify symmetry in Mesh edit, or move the neck line.';
+  const V = S.V, F = S.F, nb = F.length, off = V.length;
+  hd.V.forEach(p => V.push(p)); hd.F.forEach(f => F.push(f.map(v => v + off)));
+  const r = hd.ring0.map(v => v + off), K = hd.K, hp = r.slice(0, K + 1), hm = [r[0], ...r.slice(K + 1).reverse(), r[K]];
+  bridge(ch[0], hp, V, F); bridge(ch[1], hm, V, F);
+  if (!orient(F, nb)) return 'The head did not join the body as one surface.';
+  const used = [...new Set(F.flat())].sort((a, b) => a - b), map = {}; used.forEach((v, k) => map[v] = k);
+  const Vo = used.map(v => V[v].map(c => +c.toFixed(4))), Fo = F.map(f => f.map(v => map[v]));
+  let hsh = 0; for (const c of JSON.stringify([Vo, Fo])) hsh = (hsh * 31 + c.charCodeAt(0)) | 0;
+  const id = 'head-' + (hsh >>> 0).toString(16);
+  const d = {note: 'Sniper mesh with a head lofted from traced outlines (Head tab), joined at x = ' + H.neck.toFixed(1) + ' cm onto ' + (B.base_build || 'the edited mesh') + '.',
+    frame: B.frame, units: 'cm', build_id: id, V: Vo, F: Fo, groups: {}};
+  const msg = openProject(JSON.stringify({format: PROJ_FORMAT, version: 1, base_build: id, base_mesh: d, ops: [], undo_groups: [], view: {tab: 'mesh', mode: 'free'}}));
+  return msg.startsWith('Opened') ? null : msg;
+}
+// --- drawing
+function hDraw() {
+  if (!headMode) return;
+  const dpr = Math.min(devicePixelRatio, 2), [w, hh] = hSize(), v = H.view, s = hScale(v), c = H.cam[v].c;
+  if (HC.width !== Math.round(w * dpr) || HC.height !== Math.round(hh * dpr)) { HC.width = Math.round(w * dpr); HC.height = Math.round(hh * dpr); }
+  const g = hctx; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#2b2d31'; g.fillRect(0, 0, w, hh);
+  const im = hImg(v); if (!H.fit[v] && im.complete && im.naturalWidth) { const df = defFit(v, im); if (df) H.fit[v] = df; } const f = H.fit[v];
+  if (im.complete && im.naturalWidth && f) { const [ar, ai] = f.a, e = w / 2 + (f.b[0] - c[0]) * s, ff = hh / 2 - (f.b[1] - c[1]) * s;
+    g.setTransform(dpr * s * ar, -dpr * s * ai, dpr * s * ai, dpr * s * ar, dpr * e, dpr * ff); g.globalAlpha = H.op; g.drawImage(im, 0, 0);
+    g.globalAlpha = 1; g.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.06)'; g.beginPath();   // 1 cm grid
+  const [a0, b1] = toC(0, 0), [a1, b0] = toC(w, hh);
+  if (s > 6) { for (let x = Math.ceil(a0); x <= a1; x++) { const X = toS([x, 0])[0]; g.moveTo(X, 0); g.lineTo(X, hh); }
+    for (let y = Math.ceil(b0); y <= b1; y++) { const Y = toS([0, y])[1]; g.moveTo(0, Y); g.lineTo(w, Y); } }
+  g.stroke();
+  const wire = (M, col, wd) => { g.strokeStyle = col; g.lineWidth = wd; g.beginPath(); const P = M.V.map(p => toS(proj[v](p)));
+    for (const fc of M.F) fc.forEach((a, k) => { const b = fc[(k + 1) % fc.length]; g.moveTo(P[a][0], P[a][1]); g.lineTo(P[b][0], P[b][1]); }); g.stroke(); };
+  if (H.body) wire(H.body, 'rgba(200,205,215,.28)', 1);
+  if (H.head && !H.head.err) wire(H.head, 'rgba(227,137,58,.75)', 1.2);
+  if (v !== 'front') { g.setLineDash([6, 5]); g.strokeStyle = '#7fc8ff'; g.lineWidth = 1.5; g.beginPath();
+    if (v === 'side') { const X = toS([H.neck, 0])[0]; g.moveTo(X, 0); g.lineTo(X, hh); } else { const Y = toS([0, H.neck])[1]; g.moveTo(0, Y); g.lineTo(w, Y); }
+    g.stroke(); g.setLineDash([]); }
+  for (const [k] of HTR[v]) { const P = H.tr[v][k], act = H.act[v] === k, closed = !HALF(v, k);
+    const path = (pts, dash) => { if (pts.length < 2) return; g.setLineDash(dash ? [4, 4] : []); g.beginPath(); pts.forEach((p, i) => { const q = toS(p); i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]); });
+      if (closed && pts.length > 2) g.closePath(); g.stroke(); g.setLineDash([]); };
+    g.strokeStyle = act ? '#ffd9b5' : 'rgba(255,217,181,.5)'; g.lineWidth = act ? 2 : 1.4; path(P, false);
+    if (v !== 'side') { g.lineWidth = 1; g.strokeStyle = 'rgba(255,217,181,.4)'; path(P.map(p => [-p[0], p[1]]), true); }
+    P.forEach((p, i) => { const q = toS(p), hv = H.hov && H.hov.k === k && H.hov.i === i; g.fillStyle = hv ? '#fff' : act ? (i === P.length - 1 ? '#e3893a' : '#ffd9b5') : 'rgba(255,217,181,.55)';
+      g.beginPath(); g.arc(q[0], q[1], hv ? 5 : act ? 3.5 : 2.5, 0, 7); g.fill(); }); }
+  for (const p of H.fitPts) if (p.cm) { const q = toS(p.cm); g.strokeStyle = '#7fc8ff'; g.lineWidth = 2; g.beginPath(); g.arc(q[0], q[1], 6, 0, 7); g.stroke(); }
+}
+function hRebuild() { H.head = buildHead(); const e = H.head.err;
+  $('hInfo').textContent = e ? e : 'Head: ' + H.head.V.length + ' points, ' + H.head.F.length + ' faces (one half ring = ' + H.head.K + ' segments). Body cut at x = ' + H.neck.toFixed(1) + ' cm.';
+  $('hAttach').disabled = !!e; }
+function hUI() {
+  const v = H.view;
+  for (const b of $('hViews').children) b.classList.toggle('on', b.dataset.hv === v);
+  $('hTraces').innerHTML = HTR[v].map(([k, l]) => '<button data-k="' + k + '"' + (H.act[v] === k ? ' class="on"' : '') + '>' + l + ' (' + H.tr[v][k].length + ')</button>').join('');
+  for (const b of $('hTraces').children) b.onclick = () => { H.act[v] = b.dataset.k; hSave(); hUI(); hDraw(); };
+  $('hTip').textContent = HTIP[v]; $('hUndo').disabled = !H.undo.length;
+  $('hNeck').value = H.neck; $('hNeckV').textContent = H.neck.toFixed(1); $('hGap').value = H.gap; $('hGapV').textContent = H.gap.toFixed(1);
+  $('hRings').value = H.rings; $('hRingsV').textContent = H.rings; $('hK').value = H.K; $('hKV').textContent = H.K; $('hOp').value = Math.round(H.op * 100);
+  $('hud').textContent = H.fitStep >= 0 ? ['Fit 1/4: click a spot on the photo (e.g. the nose tip)', 'Fit 2/4: click where that spot belongs on the mesh', 'Fit 3/4: click a second spot on the photo, far from the first', 'Fit 4/4: click where it belongs on the mesh'][H.fitStep] + ' · Esc cancels'
+    : 'Click to add a point (near a line: inserts) · drag a point · X deletes the point under the cursor · right-drag pans · wheel zooms · Ctrl+Z undoes';
+}
+function headOn() {
+  HC.hidden = false; $('load').style.display = ''; $('load').textContent = 'Loading mesh…';
+  startEditor().then(() => { $('load').style.display = 'none'; const B = editedMesh(); H.body = {V: B.V, F: B.F}; hRebuild(); hUI(); hDraw(); })
+    .catch(e => { $('load').textContent = 'Could not load the mesh: ' + e.message; });
+  hUI(); hDraw();
+}
+new ResizeObserver(() => hDraw()).observe(HC);
+for (const b of $('hViews').children) b.onclick = () => { H.view = b.dataset.hv; H.fitStep = -1; H.fitPts = []; H.hov = null; hUI(); hDraw(); };
+function changed() { hSave(); hRebuild(); hUI(); hDraw(); }
+$('hClear').onclick = () => { hPush(); H.tr[H.view][H.act[H.view]] = []; changed(); };
+$('hUndo').onclick = () => { if (!H.undo.length) return; H.tr = JSON.parse(H.undo.pop()); changed(); };
+$('hSeed').onclick = () => {
+  if (!H.body) return; hPush();
+  const all = H.body.V.filter(p => p[0] > H.neck - 5), mid = all.filter(p => Math.abs(p[2]) < .3);
+  if (all.length < 4) { $('hInfo').textContent = 'No mesh in front of the neck line.'; return; }
+  // the centre line gives the profile without the ears; front and top drop what sits above the skull (the ears)
+  const top = mid.length ? Math.max(...mid.map(p => p[1])) : Infinity, pts = all.filter(p => p[1] <= top + .2);
+  const cut = H.neck - .3, hs = hull((mid.length >= 3 ? mid : all).map(proj.side)), side = [];   // clipped to just behind the neck line
+  hs.forEach((p, i) => { const q = hs[(i + 1) % hs.length];
+    if (p[0] >= cut) side.push(p); if ((p[0] >= cut) !== (q[0] >= cut)) { const t = (cut - p[0]) / (q[0] - p[0]); side.push([cut, p[1] + t * (q[1] - p[1])]); } });
+  H.tr.side.head = side.map(p => [+p[0].toFixed(2), +p[1].toFixed(2)]);
+  H.tr.front.head = halfOf(pts.filter(p => p[0] > H.neck).map(proj.front)); H.tr.top.head = halfOf(pts.filter(p => p[0] > cut).map(proj.top)); changed();
+};
+$('hNeck').oninput = () => { H.neck = +$('hNeck').value; changed(); };
+$('hGap').oninput = () => { H.gap = +$('hGap').value; changed(); };
+$('hRings').oninput = () => { H.rings = +$('hRings').value; changed(); };
+$('hK').oninput = () => { H.K = +$('hK').value; changed(); };
+$('hOp').oninput = () => { H.op = $('hOp').value / 100; hSave(); hDraw(); };
+$('hLoad').onclick = () => $('hFile').click();
+$('hFile').onchange = () => { const fl = $('hFile').files[0]; if (!fl) return; const rd = new FileReader();
+  rd.onload = () => { const v = H.view; try { localStorage.setItem('sniper-head-img-' + v, rd.result); } catch (e) { $('hInfo').textContent = 'Photo too big to remember after a reload; it works for now.'; }
+    const im = new Image(); im.user = true; im.onload = () => { H.fit[v] = defFit(v, im); hSave(); hDraw(); }; im.src = rd.result; H.img[v] = im; $('hFile').value = ''; };
+  rd.readAsDataURL(fl); };
+$('hDef').onclick = () => { const v = H.view; try { localStorage.removeItem('sniper-head-img-' + v); } catch (e) {} delete H.img[v]; delete H.fit[v]; hSave(); hDraw(); };
+$('hFit').onclick = () => { H.fitStep = 0; H.fitPts = []; hUI(); };
+$('hAttach').onclick = () => { const e = attachHead(); if (e) $('hInfo').textContent = e; };
+$('hCopy').onclick = () => { const t = JSON.stringify({format: 'sniper-head-traces', version: 1, frame: 'cm; side (x, y), front (-z, y), top (z, x)', traces: H.tr, neck: H.neck, gap: H.gap, rings: H.rings, K: H.K});
+  $('hText').hidden = false; $('hText').value = t; try { navigator.clipboard.writeText(t); } catch (e) {} $('hInfo').textContent = 'Traces copied (also in the box below).'; };
+$('hPaste').onclick = () => { $('hText').hidden = false; $('hText').value = ''; $('hText').focus(); $('hInfo').textContent = 'Paste traces into the box; they load as soon as they are valid.'; };
+$('hText').oninput = () => { try { const j = JSON.parse($('hText').value); if (j.format !== 'sniper-head-traces') return; hPush();
+  for (const v in HTR) for (const [k] of HTR[v]) H.tr[v][k] = (j.traces[v] && j.traces[v][k]) || [];
+  for (const k of ['neck', 'gap', 'rings', 'K']) if (typeof j[k] === 'number') H[k] = j[k]; changed(); $('hInfo').textContent = 'Traces loaded.'; } catch (e) {} };
+// --- mouse
+function hHit(x, y) {   // the trace point under the cursor (active trace first)
+  const v = H.view, ks = HTR[v].map(t => t[0]).sort((a, b) => (b === H.act[v]) - (a === H.act[v]));
+  for (const k of ks) { let best = null; H.tr[v][k].forEach((p, i) => { const q = toS(p), d = Math.hypot(q[0] - x, q[1] - y); if (d < 8 && (!best || d < best.d)) best = {k, i, d}; }); if (best) return best; }
+  return null;
+}
+HC.addEventListener('contextmenu', e => e.preventDefault());
+HC.addEventListener('pointerdown', e => {
+  const r = HC.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = H.view; HC.setPointerCapture(e.pointerId);
+  if (e.button !== 0) { H.drag = {pan: [x, y, H.cam[v].c.slice()]}; return; }
+  if (H.fitStep >= 0) { const cm = toC(x, y), f = H.fit[v];
+    if (H.fitStep % 2 === 0) { if (!f) return; const p = cdiv(csub(cm, f.b), f.a); H.fitPts.push({px: p, cm}); }
+    else H.fitPts.push({cm});
+    if (++H.fitStep === 4) { const [p1, q1, p2, q2] = H.fitPts.map((p, i) => i % 2 ? p.cm : p.px), dp = csub(p2, p1);
+      if (Math.hypot(dp[0], dp[1]) > 1e-6) { const a = cdiv(csub(q2, q1), dp); H.fit[v] = {a, b: csub(q1, cmul(a, p1))}; hSave(); }
+      H.fitStep = -1; H.fitPts = []; }
+    hUI(); hDraw(); return; }
+  const hit = hHit(x, y);
+  if (hit) { hPush(); H.act[v] = hit.k; H.drag = {k: hit.k, i: hit.i}; hUI(); return; }
+  if (v !== 'front') { const nq = toS(v === 'side' ? [H.neck, 0] : [0, H.neck]); if (Math.abs((v === 'side' ? nq[0] - x : nq[1] - y)) < 6) { H.drag = {neck: true}; return; } }
+  const k = H.act[v], P = H.tr[v][k], cm = toC(x, y).map(c => +c.toFixed(2)); hPush();
+  let at = P.length, bd = 8;   // insert into the nearest segment within 8 px, else append
+  const segs = HALF(v, k) ? P.length - 1 : P.length > 2 ? P.length : P.length - 1;
+  for (let i = 0; i < segs; i++) { const A = toS(P[i]), Bq = toS(P[(i + 1) % P.length]), dx = Bq[0] - A[0], dy = Bq[1] - A[1], L2 = dx * dx + dy * dy; if (L2 < 1) continue;
+    const t = Math.max(0, Math.min(1, ((x - A[0]) * dx + (y - A[1]) * dy) / L2)), dd = Math.hypot(A[0] + t * dx - x, A[1] + t * dy - y);
+    if (dd < bd && t > 0 && t < 1) { bd = dd; at = i + 1; } }
+  P.splice(at, 0, cm); H.drag = {k, i: at}; changed();
+});
+HC.addEventListener('pointermove', e => {
+  const r = HC.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = H.view, D = H.drag;
+  if (D && D.pan) { const s = hScale(v); H.cam[v].c = [D.pan[2][0] - (x - D.pan[0]) / s, D.pan[2][1] + (y - D.pan[1]) / s]; hDraw(); return; }
+  if (D && D.neck) { const cm = toC(x, y); H.neck = Math.max(-25, Math.min(-2, +(v === 'side' ? cm[0] : cm[1]).toFixed(1))); changed(); return; }
+  if (D) { H.tr[v][D.k][D.i] = toC(x, y).map(c => +c.toFixed(2)); hRebuild(); hDraw(); return; }
+  const h = hHit(x, y); if ((h && h.k + h.i) !== (H.hov && H.hov.k + H.hov.i)) { H.hov = h; hDraw(); }
+});
+HC.addEventListener('pointerup', () => { if (H.drag && !H.drag.pan) changed(); H.drag = null; });
+HC.addEventListener('wheel', e => { e.preventDefault(); const r = HC.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = H.view;
+  const before = toC(x, y); H.cam[v].s = Math.max(2, Math.min(400, hScale(v) * Math.exp(-e.deltaY * .0015))); const after = toC(x, y);
+  H.cam[v].c = [H.cam[v].c[0] + before[0] - after[0], H.cam[v].c[1] + before[1] - after[1]]; hDraw(); }, {passive: false});
+window.addEventListener('keydown', e => {
+  if (!headMode) return;
+  const tag = (e.target && e.target.tagName) || ''; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  const v = H.view;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('hUndo').onclick(); return; }
+  if (e.key === 'Escape') { H.fitStep = -1; H.fitPts = []; hUI(); hDraw(); return; }
+  if (e.key === 'x' || e.key === 'X' || e.key === 'Delete') { if (H.hov) { hPush(); H.tr[v][H.hov.k].splice(H.hov.i, 1); H.hov = null; changed(); } return; }
+  if (e.key === 'Backspace') { const P = H.tr[v][H.act[v]]; if (P.length) { e.preventDefault(); hPush(); P.pop(); changed(); } }
+});
 setView('free'); pickModel();
 }
 </script>
