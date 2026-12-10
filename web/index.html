@@ -107,6 +107,9 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="row"><button id="bSymCheck">Verify symmetry</button></div>
     <div class="row" style="margin-top:6px"><button id="bSymL" title="Keep the cat's left side and rebuild the right side as its mirror">Fix: left → right</button><button id="bSymR" title="Keep the cat's right side and rebuild the left side as its mirror">Fix: right → left</button></div>
     <div class="kv" id="symInfo" style="min-height:0"></div>
+    <h2>Hidden folds</h2>
+    <div class="row"><button id="bFoldCheck" title="Find faces whose hidden triangles fold inward when another split would follow the surface">Find bad folds</button><button id="bFoldFix">Fix folds</button></div>
+    <div class="kv" id="foldInfo" style="min-height:0"></div>
     <h2>Edits</h2>
     <div class="kv" id="editInfo">No edits.</div>
     <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
@@ -525,6 +528,43 @@ function checkSym(S) {
   const open = Object.keys(ec).filter(k => ec[k] !== 2).map(k => k.split('_').map(Number));   // edges not shared by exactly two faces: holes or folds
   return {ok: !badV.length && !badE.length && !badF, badV, badE, badF, why, worstI, nV: used.size, nF: S.F.length, open, nE};
 }
+// hidden folds: a face whose triangles dent inward (or flip) where another split of the same face would follow the bulge
+const FOLD_TOL = .03;   // cm of extra inward dent before a face counts as badly folded (0.3 mm)
+function foldCost(S, f, T, sg) { const P = f.map(i => S.V[i]), at = new Map(f.map((v, q) => [v, q]));
+  let N = [0, 0, 0]; const n = f.length;
+  P.forEach((a, k) => { const b = P[(k + 1) % n]; N[0] += (a[1] - b[1]) * (a[2] + b[2]); N[1] += (a[2] - b[2]) * (a[0] + b[0]); N[2] += (a[0] - b[0]) * (a[1] + b[1]); });
+  let c = 0; for (const t of T) { const [i, j, k] = t.map(v => at.get(v)); if ([i, j, k].includes(undefined)) return Infinity;
+    const u = P[j].map((x, q) => x - P[i][q]), w = P[k].map((x, q) => x - P[i][q]);
+    if ((u[1] * w[2] - u[2] * w[1]) * N[0] + (u[2] * w[0] - u[0] * w[2]) * N[1] + (u[0] * w[1] - u[1] * w[0]) * N[2] <= 0) c += 1e3;   // flipped
+    c += bulgeOf(P, i, j, k, sg); }
+  return c; }
+// which way the surface around face k curves: +1 bulges out (folds should too), -1 dents in, 0 too flat to say.
+// From the neighbour faces across its edges: their centres sit below this face's plane where the surface bulges.
+function edgeFaces(S) { const m = new Map(); S.F.forEach((f, k) => f.forEach((a, q) => { const b = f[(q + 1) % f.length], key = Math.min(a, b) + '_' + Math.max(a, b); (m.get(key) || m.set(key, []).get(key)).push(k); })); return m; }
+function localSign(S, k, sg, ef) {
+  const f = S.F[k], n = f.length, P = f.map(i => S.V[i]), N = [0, 0, 0];
+  P.forEach((a, q) => { const b = P[(q + 1) % n]; N[0] += (a[1] - b[1]) * (a[2] + b[2]); N[1] += (a[2] - b[2]) * (a[0] + b[0]); N[2] += (a[0] - b[0]) * (a[1] + b[1]); });
+  const L = Math.hypot(...N) || 1; let sum = 0, cnt = 0;
+  f.forEach((a, q) => { const b = f[(q + 1) % n], mid = S.V[a].map((c, t) => (c + S.V[b][t]) / 2);
+    for (const g of ef.get(Math.min(a, b) + '_' + Math.max(a, b)) || []) { if (g === k) continue;
+      const c = S.F[g].reduce((o, i) => o.map((x, t) => x + S.V[i][t] / S.F[g].length), [0, 0, 0]);
+      sum += sg * ((c[0] - mid[0]) * N[0] + (c[1] - mid[1]) * N[1] + (c[2] - mid[2]) * N[2]) / L; cnt++; } });
+  return !cnt || Math.abs(sum / cnt) < .02 ? 0 : sum < 0 ? 1 : -1;
+}
+function checkFolds(S) {
+  const sg0 = windSign(S), bad = [], ef = edgeFaces(S);
+  S.F.forEach((f, k) => { if (f.length < 4) return; const sg = sg0 * localSign(S, k, sg0, ef); if (!sg) return;
+    const T = S.T[k] && S.T[k].length === f.length - 2 ? S.T[k] : triangulate(S, f);
+    const now = foldCost(S, f, T, sg), best = foldCost(S, f, triangulate(S, f, null, sg), sg);
+    if (now - best > FOLD_TOL) bad.push({k, by: now - best}); });
+  return {bad};
+}
+function applyRefold(S, op) {   // op.f: faces (by vertex ids) to re-split along the bulge
+  const sg0 = windSign(S), ef = edgeFaces(S);
+  for (const ids of op.f) { const fv = ids.map(id => S.idx[id]); if (fv.includes(undefined)) continue;
+    const k = S.F.findIndex(g => sameSet(g, fv)), sg = k >= 0 && sg0 * localSign(S, k, sg0, ef); if (sg) S.T[k] = triangulate(S, S.F[k], null, sg); }
+  return true;
+}
 // ---- topology state, rebuilt from the base by replaying the op log
 function freshState(B) {
   const S = {V: B.d.V.map(v => v.slice()), F: B.d.F.map(f => f.slice()), FC: B.FC.slice(), ids: B.ids.slice(), mirror: B.mirror.slice(), n: 0, idx: {}};
@@ -676,6 +716,7 @@ function replay() {
     if (op.op === 'move') { applyMove(S, op); keep.push(op); continue; }
     if (op.op === 'dissolve') { if (applyDissolve(S, op)) keep.push(op); continue; }
     if (op.op === 'dissolve_vertex') { if (applyDissolveVertex(S, op)) keep.push(op); continue; }
+    if (op.op === 'refold') { applyRefold(S, op); keep.push(op); continue; }
     if (op.op === 'tidy') { applyTidy(S); keep.push(op); continue; }
     if (op.op === 'symmetrize') { applySymmetrize(S, op); keep.push(op); continue; }
     const made = applyCut(S, op); if (!made) continue; keep.push(op);
@@ -714,7 +755,17 @@ function edgesOf(S) { const seen = new Set(), out = []; S.F.forEach(f => f.forEa
 // triangle may face against the face's average normal, so curved or concave merged faces don't fold or flatten
 function prefOf(T) { const o = new Set(); T.forEach(t => t.forEach((a, k) => { const b = t[(k + 1) % 3]; o.add(a < b ? a + '_' + b : b + '_' + a); })); return o; }
 // pref: edges of the triangles the face had before an edit; reusing them (at 2% of their length) keeps the surface where it was
-function triangulate(S, f, pref) {
+// bulge cost of triangle (i, j, k) of face f: how far the face's other corners stick out above it (cm), so a fold
+// that dents against the wanted direction scores high. sg: +1 to bulge along the face winding's normal, -1 the other way
+function bulgeOf(P, i, j, k, sg) {
+  const u = P[j].map((c, q) => c - P[i][q]), w = P[k].map((c, q) => c - P[i][q]);
+  const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], L = Math.hypot(...n); if (!L) return 0;
+  let c = 0; P.forEach((p, q) => { if (q === i || q === j || q === k) return; const d = sg * ((p[0] - P[i][0]) * n[0] + (p[1] - P[i][1]) * n[1] + (p[2] - P[i][2]) * n[2]) / L; if (d > 0) c += d; });
+  return c;
+}
+function windSign(S) { let v = 0; S.F.forEach((f, k) => (S.T[k] || []).forEach(([a, b, c]) => { const A = S.V[a], B = S.V[b], C = S.V[c];
+  v += A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]); })); return v < 0 ? -1 : 1; }
+function triangulate(S, f, pref, sg) {   // sg given: follow the bulge (fewest inward folds), used by Fix folds
   const n = f.length; if (n <= 3) return [f.slice()];
   const P = f.map(i => S.V[i]), N = [0, 0, 0];
   P.forEach((a, k) => { const b = P[(k + 1) % n]; N[0] += (a[1] - b[1]) * (a[2] + b[2]); N[1] += (a[2] - b[2]) * (a[0] + b[0]); N[2] += (a[0] - b[0]) * (a[1] + b[1]); });
@@ -726,7 +777,7 @@ function triangulate(S, f, pref) {
   for (let i = 0; i < n; i++) { C.push(new Float64Array(n)); K.push(new Int16Array(n)); }
   for (let len = 2; len < n; len++) for (let i = 0; i + len < n; i++) {
     const j = i + len; let best = Infinity, bk = i + 1;
-    for (let k = i + 1; k < j; k++) { const c = C[i][k] + C[k][j] + fold(i, k, j) + (k - i > 1 ? d(i, k) : 0) + (j - k > 1 ? d(k, j) : 0);
+    for (let k = i + 1; k < j; k++) { const c = C[i][k] + C[k][j] + fold(i, k, j) + (sg ? 100 * bulgeOf(P, i, k, j, sg) : 0) + (k - i > 1 ? d(i, k) : 0) + (j - k > 1 ? d(k, j) : 0);
       if (c < best) { best = c; bk = k; } }
     C[i][j] = best; K[i][j] = bk;
   }
@@ -796,7 +847,7 @@ $('meshPick').onchange = () => {
   loadMeshData(f).then(B => { setEditorMesh(B); setView(mode); }).catch(e => flash('Could not load that mesh: ' + e.message));
 };
 function exportObj() { return {mesh_build: ED.B.d.build_id || null, units: 'cm', frame: ED.B.d.frame,
-  note: 'Replay ops in order on the build. move: add d[id] to that vertex. dissolve: remove edge e and merge its two faces. dissolve_vertex: remove vertex v and its edges, merging the faces around it into one. cut: split the face that holds all pts (in: the ids of that face, when the ends share several faces) from the first to the last point (edge points split that edge in every face that has it); dissolve / dissolve_vertex with fix: 2 queue the points left with two edges; tidy then fixes them (a new edge across, or dropped if straight), twins together. symmetrize {from: L|R}: keep that side (L = -z, the cat\'s left), snap centre points (|z| < 0.05) to z = 0, rebuild the other side as its mirror (twins by mirror map, then nearest within 0.3; missing ones are new vertices). new vertices are named n1, n2, ... in creation order.',
+  note: 'Replay ops in order on the build. move: add d[id] to that vertex. dissolve: remove edge e and merge its two faces. dissolve_vertex: remove vertex v and its edges, merging the faces around it into one. cut: split the face that holds all pts (in: the ids of that face, when the ends share several faces) from the first to the last point (edge points split that edge in every face that has it); dissolve / dissolve_vertex with fix: 2 queue the points left with two edges; tidy then fixes them (a new edge across, or dropped if straight), twins together. refold {f: [[ids]]}: re-split those faces into triangles that follow the bulge. symmetrize {from: L|R}: keep that side (L = -z, the cat\'s left), snap centre points (|z| < 0.05) to z = 0, rebuild the other side as its mirror (twins by mirror map, then nearest within 0.3; missing ones are new vertices). new vertices are named n1, n2, ... in creation order.',
   ops: ED.ops.map(o => { const c = Object.assign({}, o); delete c._made; return c; })}; }
 function commit(ops) {           // one undo step
   const n0 = ED.ops.length; ED.ops.push(...ops);
@@ -1244,7 +1295,25 @@ function fixSym(from) {
   if (!commit([{op: 'symmetrize', from}])) { $('symInfo').textContent = 'Fix failed.'; return; }
   const r = verifySym(); if (r.ok) $('symInfo').textContent = 'Fixed from the ' + (from === 'L' ? 'left' : 'right') + ' side. ' + $('symInfo').textContent + ' Ctrl+Z undoes it.';
 }
-$('bSymCheck').onclick = verifySym; $('bSymL').onclick = () => fixSym('L'); $('bSymR').onclick = () => fixSym('R');
+$('bSymCheck').onclick = verifySym;
+function foldEdges(S, ks) { const out = []; ks.forEach(k => { const f = S.F[k], n = f.length;
+  (S.T[k] || []).forEach(t => t.forEach((a, q) => { const b = t[(q + 1) % 3], ia = f.indexOf(a), ib = f.indexOf(b); if ((ia + 1) % n !== ib && (ib + 1) % n !== ia && a < b) out.push([a, b]); }));
+  f.forEach((a, q) => out.push([a, f[(q + 1) % n]])); }); return out; }
+function findFolds() {
+  const S = ED.S, r = checkFolds(S), ks = r.bad.map(b => b.k);
+  ED.symBad = ks.length ? {v: [], e: foldEdges(S, ks)} : null;
+  $('foldInfo').textContent = ks.length ? ks.length + ' faces fold against the surface around them (red: outline and hidden folds). Worst dents ' + (Math.max(...r.bad.map(b => b.by)) * 10).toFixed(1) + ' mm. Fix folds re-splits them.' : 'No bad folds.';
+  overlay(); return ks;
+}
+function fixFolds() {
+  if (BR) setBrush(false); K = null; RC = null;
+  const S = ED.S, ks = checkFolds(S).bad.map(b => b.k); if (!ks.length) { $('foldInfo').textContent = 'No bad folds.'; ED.symBad = null; overlay(); return; }
+  const f = ks.map(k => S.F[k].map(i => S.ids[i]));
+  if (!commit([{op: 'refold', f}])) { $('foldInfo').textContent = 'Fix failed.'; return; }
+  const left = checkFolds(ED.S).bad.length;
+  $('foldInfo').textContent = 'Re-split ' + ks.length + ' faces' + (left ? '; ' + left + ' still fold (no better split).' : '. No bad folds left.') + ' Ctrl+Z undoes it.';
+}
+$('bFoldCheck').onclick = findFolds; $('bFoldFix').onclick = fixFolds; $('bSymL').onclick = () => fixSym('L'); $('bSymR').onclick = () => fixSym('R');
 $('bDel').onclick = () => dissolveSel();
 $('bRec').onclick = () => startReconnect();
 $('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; ED.extra = []; replay(); refresh(); meshUI(); };
