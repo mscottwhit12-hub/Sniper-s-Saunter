@@ -14,11 +14,39 @@
 :root{color-scheme:dark;--bg:#1c1d20;--panel:#26282c;--line:#383b41;--ink:#e6e6e3;--mute:#9a9ea6;--acc:#e3893a;--acc2:#3a2a1c}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
-#app{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:44px minmax(0,1fr);height:100%}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:44px auto minmax(0,1fr);height:100%}
 header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
 header h1{font-size:15px;font-weight:600;margin:0;white-space:nowrap}
 header select{margin-left:auto;max-width:220px}
-#view{position:relative;background:#2b2d31}
+#ribbon{grid-column:1/-1;grid-row:2;background:#2e3035;border-bottom:1px solid var(--line);user-select:none}
+#ribbon[hidden]{display:none}
+.rbody{display:flex;overflow-x:auto;padding:4px 4px 0;height:90px}
+.rpage{display:flex;align-items:stretch}
+.rpage[hidden]{display:none}
+.rgrp{display:flex;flex-direction:column;padding:0 6px;border-right:1px solid var(--line)}
+.rcmds{display:flex;gap:2px;align-items:flex-start;flex:1}
+.rlab{font-size:10.5px;color:var(--mute);text-align:center;padding:1px 0 3px;white-space:nowrap}
+.rb{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:56px;height:62px;padding:4px 5px 2px;background:transparent;border:1px solid transparent;border-radius:3px;font-size:11px;line-height:1.15;white-space:nowrap}
+.rb:hover{background:#3b3e44;border-color:#4a4e55}
+.rb svg{width:24px;height:24px;flex:none;fill:none;stroke:#cfd3d9;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rb.on{background:var(--acc2);border-color:var(--acc)}
+.rb.on svg{stroke:var(--acc)}
+.rb kbd{font-size:9px;padding:0 3px;border-bottom-width:1px;justify-self:auto;color:var(--mute)}
+.rsl{width:130px;padding:0 4px}
+.rsl label{margin:2px 0 0;font-size:10.5px}
+.rsl input{height:16px;margin:0}
+#ribbon .seg{display:flex;gap:2px}
+#ribbon .seg button,#ribbon #bRef{min-height:28px;font-size:12px;padding:0 9px;margin-top:6px}
+#ribbon #bRef{max-width:150px;white-space:normal;line-height:1.1}
+#ribbon select{margin-top:10px;max-width:220px;min-height:30px}
+.rtabs{display:flex;padding:0 6px;background:var(--panel);border-top:1px solid var(--line)}
+.rtabs button{min-height:22px;border:0;border-radius:0 0 4px 4px;background:transparent;font-size:12px;padding:0 14px;color:var(--mute)}
+.rtabs button:hover{background:#33363b}
+.rtabs button.on{background:#2e3035;color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
+#np{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);z-index:5;background:#3a1d1d;border:1px solid #d9534f;color:#ffd6d4;font-weight:600;padding:12px 22px;border-radius:6px;pointer-events:none;box-shadow:0 6px 24px #0008}
+#np[hidden]{display:none}
+#view{position:relative;background:#2b2d31;grid-row:3}
+aside{grid-row:3}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
 #view canvas[hidden]{display:none}
 #hud{position:absolute;left:12px;bottom:10px;color:var(--mute);font-size:12px;pointer-events:none}
@@ -53,7 +81,8 @@ kbd{font:600 11px Inter,system-ui,sans-serif;color:var(--ink);background:#1f2024
 textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink);background:#1f2024;border:1px solid var(--line);border-radius:6px;margin-top:6px}
 @media(max-width:760px){
   html,body{overflow:auto}
-  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:44px 62vh auto;height:auto}
+  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:44px auto 62vh auto;height:auto}
+  aside{grid-row:4}
   aside{border-left:0;border-top:1px solid var(--line)}
 }
 </style>
@@ -61,7 +90,16 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
 <body>
 <div id="app">
   <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button><button data-m="head">Head</button></div><select id="model" aria-label="Model"></select></header>
-  <div id="view"><div id="load">Loading model…</div><canvas id="headCv" hidden style="z-index:2"></canvas><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
+  <div id="ribbon" hidden>
+    <div class="rbody">
+    <div class="rpage" data-rt="edit"><div class="rgrp"><div class="rcmds"><button id="bDel" class="rb" title="Delete the selected points or edges; the faces around them merge, never a hole"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Delete</span><kbd>X</kbd></button><button id="bRec" class="rb" title="Move one end of the selected edge to another vertex"><svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 16.5L17 7.5"/><path d="M14 19h5v-5"/></svg><span>Reconnect</span><kbd>R</kbd></button><button id="bFlat" class="rb" title="Move the selected points onto their best-fit plane, then merge the faces that end up flat into one"><svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M5 9l3 4 4-6 4 5 3-3"/></svg><span>Flatten</span><kbd>F</kbd></button><button id="bFlatS" class="rb" title="Flatten, then nudge neighbouring points as little as possible so no neighbour face gains a fold. Refused if that would wreck the mesh"><svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M3 13h18" stroke-dasharray="2 2"/><path d="M8 7l3 3 5-6"/></svg><span>Flatten solve</span><kbd>G</kbd></button></div><div class="rlab">Modify</div></div><div class="rgrp"><div class="rcmds"><button id="bBrush" class="rb" title="Hold the left button on the mesh to smooth. [ ] resize, middle-drag orbits, B or Esc stops"><svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12c-2 1-3 4-3 8 4 0 7-1 8-3"/></svg><span>Brush</span><kbd>B</kbd></button><div class="rsl"><label for="brR">Radius <span id="brRv"></span></label><input id="brR" type="range" min="5" max="100" value="25"><label for="brI">Intensity <span id="brIv"></span></label><input id="brI" type="range" min="1" max="100" value="40"></div></div><div class="rlab">Smooth brush</div></div><div class="rgrp"><div class="rcmds"><button id="bMirror" class="rb on" title="Mirror every edit left/right"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M9 7L4 17h5zM15 7l5 10h-5z"/></svg><span>Mirror</span></button><button id="bUndo" class="rb"><svg viewBox="0 0 24 24"><path d="M9 13L4 8l5-5"/><path d="M4 8h10a6 6 0 010 12h-4"/></svg><span>Undo</span><kbd>Ctrl+Z</kbd></button></div><div class="rlab">Edit</div></div></div>
+    <div class="rpage" data-rt="eval" hidden><div class="rgrp"><div class="rcmds"><button id="bSymCheck" class="rb" title="Check every point, edge and face has a mirror twin"><svg viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 6a6 6 0 000 12M15 6a6 6 0 010 12"/></svg><span>Verify</span></button><button id="bSymL" class="rb" title="Keep the cat's left side and rebuild the right side as its mirror"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M4 12h12M13 8l4 4-4 4"/></svg><span>Fix L → R</span></button><button id="bSymR" class="rb" title="Keep the cat's right side and rebuild the left side as its mirror"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M20 12H8M11 8l-4 4 4 4"/></svg><span>Fix R → L</span></button></div><div class="rlab">Symmetry</div></div><div class="rgrp"><div class="rcmds"><button id="bFoldCheck" class="rb" title="Find faces whose hidden triangles fold inward when another split would follow the surface"><svg viewBox="0 0 24 24"><path d="M3 8l8-5 8 5-8 12z"/><path d="M11 3v17" stroke-dasharray="2 2"/><circle cx="18" cy="17" r="3"/><path d="M20 19l2 2"/></svg><span>Find bad folds</span></button><button id="bFoldFix" class="rb"><svg viewBox="0 0 24 24"><path d="M3 8l9-5 9 5-9 13z"/><path d="M3 8h18"/></svg><span>Fix folds</span></button></div><div class="rlab">Hidden folds</div></div></div>
+    <div class="rpage" data-rt="view" hidden><div class="rgrp"><div class="rcmds"><div id="rViews"></div></div><div class="rlab">Orientation</div></div><div class="rgrp"><div class="rcmds"><div id="rDisp"></div></div><div class="rlab">Display</div></div><div class="rgrp"><div class="rcmds"><div id="rRef"></div></div><div class="rlab">Reference</div></div></div>
+    <div class="rpage" data-rt="file" hidden><div class="rgrp"><div class="rcmds"><select id="meshPick" aria-label="Mesh to edit"></select></div><div class="rlab">Mesh</div></div><div class="rgrp"><div class="rcmds"><button id="bSave" class="rb"><svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg><span>Save</span></button><button id="bOpen" class="rb"><svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Open</span></button><button id="bPaste" class="rb"><svg viewBox="0 0 24 24"><path d="M9 3h6v3H9z"/><path d="M7 4H5v17h14V4h-2"/></svg><span>Paste</span></button></div><div class="rlab">Project</div></div><div class="rgrp"><div class="rcmds"><button id="bCopy" class="rb"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11"/><path d="M15 9V4H4v11h5"/></svg><span>Copy edits</span></button><button id="bReset" class="rb"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8c-3 0-5 1-6 3"/><path d="M5 3v4h4"/></svg><span>Reset all</span></button></div><div class="rlab">Edits</div></div><div class="rgrp"><div class="rcmds"><button id="bObj" class="rb"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 20h16"/></svg><span>OBJ</span></button><button id="bJson" class="rb"><svg viewBox="0 0 24 24"><path d="M9 4c-3 0-2 4-2 6s-2 2-2 2 2 0 2 2-1 6 2 6M15 4c3 0 2 4 2 6s2 2 2 2-2 0-2 2 1 6-2 6"/></svg><span>Mesh JSON</span></button></div><div class="rlab">Export</div></div></div>
+    </div>
+    <div class="rtabs" id="rtabs"><button data-rt="edit" class="on">Edit</button><button data-rt="eval">Evaluate</button><button data-rt="view">View</button><button data-rt="file">File</button></div>
+  </div>
+  <div id="view"><div id="load">Loading model…</div><canvas id="headCv" hidden style="z-index:2"></canvas><div id="np" hidden>Not possible</div><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
   <aside>
     <div id="viewPanel">
     <h2>View</h2>
@@ -69,7 +107,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
       <button data-v="free" class="on">Free</button><button data-v="side">Side</button><button data-v="front">Front</button><button data-v="top">Top</button>
     </div>
     <h2>Display</h2>
-    <div class="seg seg3">
+    <div class="seg seg3" id="dispSeg">
       <button id="bSolid" class="on">Solid</button><button id="bWire">Wire</button><button id="bSkel">Skeleton</button>
     </div>
     </div>
@@ -84,46 +122,24 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="1000" value="0">
     </div>
     <div id="meshPanel" hidden>
-    <h2>Mesh</h2>
-    <select id="meshPick" aria-label="Mesh to edit" style="width:100%"></select>
     <h2>Selected</h2>
     <div class="kv" id="selInfo">Click a vertex or an edge in the viewport.</div>
     <p class="note">Click a vertex or an edge. Arrow keys move it 1 mm, or 5 mm with Shift. Left/right and up/down follow the view; orbit to reach the third direction. Esc deselects.</p>
     <h2>Keys</h2>
     <div class="keys"><kbd>Click</kbd><span>select a vertex or edge (in Side view, points hidden right behind it come too; mirror is always on there)</span><kbd>Shift+click</kbd><span>add or remove a vertex or edge; arrows move them all together</span><kbd>Arrows</kbd><span>move it (Shift = 5 mm)</span>
-    <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole; a point left with two edges gets a new edge across)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span><kbd>F</kbd><span>flatten the selected points onto their best-fit plane (mirrored); faces left flat side by side merge into one</span>
+    <kbd>X</kbd><span>delete the selected vertex or edge (the faces around it merge; never a hole; a point left with two edges gets a new edge across)</span><kbd>R</kbd><span>move one end of the selected edge to another vertex</span><kbd>F</kbd><span>flatten the selected points onto their best-fit plane (mirrored); faces left flat side by side merge into one</span><kbd>G</kbd><span>flatten solve: flatten, then nudge neighbouring points as little as possible so no neighbour face gains a fold (2°); "Not possible" if that would wreck the mesh</span>
     <kbd>Click dashed</kbd><span>a dashed line is a hidden fold inside a merged face: click it to make it a real edge</span><kbd>B</kbd><span>smooth brush on / off (hold the mouse to smooth)</span><kbd>Ctrl+click</kbd><span>knife: start a cut</span><kbd>Ctrl+Z</kbd><span>undo</span><kbd>Esc</kbd><span>cancel / deselect</span></div>
-    <div class="row" style="margin-top:8px"><button id="bDel">Delete (X)</button><button id="bRec">Reconnect (R)</button></div>
-    <div class="row" style="margin-top:6px"><button id="bFlat" title="Move the selected points onto their best-fit plane, then merge the faces that end up flat into one">Flatten (F)</button></div>
-    <h2>Smooth brush</h2>
-    <div class="row"><button id="bBrush">Smooth brush (B)</button></div>
-    <label for="brR">Radius <span id="brRv"></span></label><input id="brR" type="range" min="5" max="100" value="25">
-    <label for="brI">Intensity <span id="brIv"></span></label><input id="brI" type="range" min="1" max="100" value="40">
-    <p class="note">With the brush on, hold the left mouse button on the mesh to smooth; it keeps smoothing while held. Right-drag pans, the wheel zooms, middle-drag orbits. B or Esc turns it off.</p>
-    <h2>Knife</h2>
+    <h2>Knife and messages</h2>
     <p class="note" style="margin-top:0">Ctrl+click a vertex or edge to drop a dot. Then click an edge or vertex of a face next to it to cut that face, or click inside the face to add a bend point first. Esc cancels, Backspace removes the last point.</p>
     <div class="kv" id="knifeInfo" style="min-height:0"></div>
-    <div class="row" style="margin-top:8px"><button id="bMirror" class="on">Mirror left/right</button><button id="bUndo">Undo</button></div>
-    <h2>Symmetry</h2>
-    <div class="row"><button id="bSymCheck">Verify symmetry</button></div>
-    <div class="row" style="margin-top:6px"><button id="bSymL" title="Keep the cat's left side and rebuild the right side as its mirror">Fix: left → right</button><button id="bSymR" title="Keep the cat's right side and rebuild the left side as its mirror">Fix: right → left</button></div>
     <div class="kv" id="symInfo" style="min-height:0"></div>
-    <h2>Hidden folds</h2>
-    <div class="row"><button id="bFoldCheck" title="Find faces whose hidden triangles fold inward when another split would follow the surface">Find bad folds</button><button id="bFoldFix">Fix folds</button></div>
     <div class="kv" id="foldInfo" style="min-height:0"></div>
     <h2>Edits</h2>
     <div class="kv" id="editInfo">No edits.</div>
-    <div class="row" style="margin-top:8px"><button id="bCopy">Copy edits</button><button id="bReset">Reset all</button></div>
-    <h2>Project</h2>
-    <div class="row"><button id="bSave">Save project</button><button id="bOpen">Open project</button><button id="bPaste">Paste project</button></div>
     <input type="file" id="projFile" accept=".sniper,.json,application/json" hidden>
     <div id="pastePanel" hidden><textarea id="projIn" aria-label="Paste a project file" placeholder="Paste the contents of a .sniper project file here"></textarea>
     <div class="row" style="margin-top:6px"><button id="bLoadPaste">Load pasted project</button><button id="bCancelPaste">Cancel</button></div></div>
-    <p class="note" id="projNote">A .sniper project file holds the base mesh, every edit (undo steps included), the view, the reference sliders and the Weights tab's selection and pose, so you can pick up exactly where you left off.</p>
-    <h2>Export</h2>
-    <div class="row"><button id="bObj">Download OBJ</button><button id="bJson">Download mesh JSON</button></div>
     <p class="note" id="dlNote"></p>
-    <p class="note">The edited mesh, to hand to another model. The Animate tab keeps using the model build; edits here don't change it.</p>
     <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
     <p class="note" id="meshNote">Edits are a log of moves and cuts on the model build, in cm, keyed by ring and point. Copy them for the model thread to replay in the build.</p>
     </div>
@@ -905,6 +921,14 @@ function meshUI() {
   $('knifeInfo').textContent = RC ? 'Reconnecting: click a vertex on one of the two faces next to the edge (green line). Esc cancels.' : K ? (K.pts.length === 1 && !K.pts[0].f ? 'Cutting: click an edge or vertex of a face next to the dot, or a point inside it.' : 'Cutting: keep going inside the face, or finish on an edge or vertex.') + ' Esc cancels, Backspace removes the last point.' : '';
   try { localStorage.setItem(storeKey(), JSON.stringify(exportObj())); } catch (e) {}
 }
+// ---- Mesh edit ribbon (CommandManager style): tabs under the command row; View tab borrows the shared view controls
+for (const b of $('rtabs').children) b.onclick = () => { for (const x of $('rtabs').children) x.classList.toggle('on', x === b);
+  document.querySelectorAll('.rpage').forEach(p => p.hidden = p.dataset.rt !== b.dataset.rt); };
+$('ribbon').addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); });   // keys keep going to the viewport
+const RHOME = [['views', 'rViews'], ['dispSeg', 'rDisp'], ['bRef', 'rRef']].map(([id, to]) => { const el = $(id); return {el, to, par: el.parentNode, next: el.nextSibling}; });
+function ribbonOn(on) { $('ribbon').hidden = !on;
+  for (const h of RHOME) { if (on) $(h.to).appendChild(h.el); else h.par.insertBefore(h.el, h.next); }
+  $('viewPanel').hidden = on || headMode; $('refPanel').querySelector('.row').hidden = on; }
 function setTab(m) {
   const on = m === 'mesh';
   headMode = m === 'head'; $('headPanel').hidden = !headMode; $('viewPanel').hidden = headMode; $('refPanel').hidden = headMode; HC.hidden = !headMode;
@@ -913,10 +937,11 @@ function setTab(m) {
   meshMode = on; weightMode = m === 'weight';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.m === m);
   $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('weightPanel').hidden = !weightMode; $('model').hidden = on || weightMode;
+  ribbonOn(on);
   if (weightMode) { weightsOn(); return; }
   if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
   if (box) box.visible = !on;
-  if (on) { $('hud').textContent = 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · Ctrl+click cuts · Ctrl+Z undoes'; $('load').style.display = ED ? 'none' : ''; }
+  if (on) { $('hud').textContent = 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · F flatten · G flatten solve · Ctrl+click cuts · Ctrl+Z undoes'; $('load').style.display = ED ? 'none' : ''; }
   else if (M) $('hud').textContent = 'Rig version ' + M.note.slice(4) + '   Drag to orbit, right-drag to pan, wheel to zoom';
   (on ? startEditor() : Promise.resolve()).then(() => { if (E) E.group.visible = meshMode; $('load').style.display = 'none'; display(); setView(mode); })
     .catch(e => { $('load').style.display = ''; $('load').textContent = 'Could not load the mesh: ' + e.message; });
@@ -1187,7 +1212,7 @@ function setBrush(on) {
   octl.mouseButtons.LEFT = BR ? null : THREE.MOUSE.ROTATE;
   if (BR) { ED.sel = null; ED.extra = []; overlay(); }
   $('hud').textContent = BR ? 'Smooth brush: hold the left button on the mesh · [ ] radius · middle-drag orbits · B or Esc to stop'
-    : 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · B smooth brush · Ctrl+click cuts · Ctrl+Z undoes';
+    : 'Click a vertex or edge · arrows move · X deletes a vertex or edge · R reconnects an edge end · F flatten · G flatten solve · B smooth brush · Ctrl+click cuts · Ctrl+Z undoes';
   meshUI();
 }
 $('bBrush').onclick = () => setBrush(!BR);
@@ -1279,6 +1304,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (RC) RC = null; else if (K) K = null; else { ED.sel = null; ED.extra = []; } overlay(); meshUI(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X' || e.key === 'Delete')) { e.preventDefault(); dissolveSel(); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); flattenSel(); return; }
+  if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'g' || e.key === 'G')) { e.preventDefault(); flattenSel(true); return; }
   if (!K && !RC && !e.ctrlKey && !e.metaKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); startReconnect(); return; }
   if (e.key === 'Backspace' && K) { e.preventDefault(); K.pts.pop(); if (!K.pts.length) K = null; overlay(); meshUI(); return; }
   const k = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key];
@@ -1324,11 +1350,13 @@ $('bFoldCheck').onclick = findFolds; $('bFoldFix').onclick = fixFolds; $('bSymL'
 $('bDel').onclick = () => dissolveSel();
 $('bRec').onclick = () => startReconnect();
 $('bFlat').onclick = () => flattenSel();
+$('bFlatS').onclick = () => flattenSel(true);
 // ---- F: flatten the selection onto its best-fit plane (least squares), mirrored; then faces left flat and side by side
 // merge into one (their shared edges are deleted). One undo step.
-function planeFit(P) {   // {c, n}: centroid and unit normal (smallest-variance direction, Jacobi on the 3x3 covariance)
-  const c = [0, 1, 2].map(k => P.reduce((a, p) => a + p[k], 0) / P.length), A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  P.forEach(p => { const d = p.map((x, k) => x - c[k]); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) A[i][j] += d[i] * d[j]; });
+function planeFit(P, w) {   // {c, n}: centroid and unit normal (smallest-variance direction, Jacobi on the 3x3 covariance); w: optional weights
+  const W = w || P.map(() => 1), sw = W.reduce((a, x) => a + x, 0);
+  const c = [0, 1, 2].map(k => P.reduce((a, p, i) => a + W[i] * p[k], 0) / sw), A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  P.forEach((p, q) => { const d = p.map((x, k) => x - c[k]); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) A[i][j] += W[q] * d[i] * d[j]; });
   const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   for (let it = 0; it < 50; it++) { let p = 0, q = 1; for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) if (Math.abs(A[i][j]) > Math.abs(A[p][q])) { p = i; q = j; }
     if (Math.abs(A[p][q]) < 1e-12) break;
@@ -1341,8 +1369,8 @@ function planeFit(P) {   // {c, n}: centroid and unit normal (smallest-variance 
 }
 function cloneS(S) { return {V: S.V.map(v => v.slice()), F: S.F.map(f => f.slice()), FC: S.FC.slice(), T: S.T.map(t => t && t.map(x => x.slice())),
   ids: S.ids.slice(), idx: Object.assign({}, S.idx), mirror: S.mirror.slice(), n: S.n}; }
-function flattenSel() {
-  const S = ED.S, sel = selVerts(); if (sel.length < 3) { flash('Select 3 or more points (Shift+click), then press F to flatten them onto one plane.'); return; }
+function flattenSel(solve) {
+  const S = ED.S, sel = selVerts(); if (sel.length < 3) { flash('Select 3 or more points (Shift+click), then press ' + (solve ? 'G' : 'F') + ' to flatten them onto one plane.'); return; }
   const tw = i => ED.mirrorOn ? twinOf(S, i) : -1;
   if (ED.mirrorOn && sel.some(i => tw(i) < 0)) { flash(NOTWIN); return; }
   const mid = i => ED.mirrorOn && tw(i) === i;
@@ -1370,14 +1398,66 @@ function flattenSel() {
     if (!flat(f1) || !flat(f2)) continue; const n1 = fN(f1), n2 = fN(f2); if (n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2] < .9999) continue;
     const op = {op: 'dissolve', e: [C.ids[a], C.ids[b]]}; if (applyDissolve(C, op)) ops.push(op); }
   const merged = ops.length - 1;
+  let sv = null;
+  if (solve) { sv = flatSolve(S, C, M, i => ED.mirrorOn ? twinOf(C, i) : -1); if (!sv) { notPossible(); return; } if (sv.n) ops.push(sv.op); }
   ED.sel = null; ED.extra = [];
-  if (!commit(ops)) { flash('That flatten is not possible.'); return; }
+  if (!commit(ops)) { if (solve) notPossible(); else flash('That flatten is not possible.'); return; }
+  if (solve) { flash('Flatten solve: ' + Object.keys(d).length + ' points flattened, ' + (sv.n ? sv.n + ' neighbour points nudged (furthest ' + (sv.worst * 10).toFixed(2) + ' mm) so ' + sv.faces + ' faces stay flat.' : 'no neighbour face needed fixing.')); return; }
   flash('Flattened ' + Object.keys(d).length + ' points (furthest moved ' + (worst * 10).toFixed(1) + ' mm)' + (merged ? ', merged ' + merged + ' edges into flat faces.' : '.'));
 }
+// ---- G: flatten solve. After the flatten, a neighbour face (4+ sides) that was flat (every hidden fold <= 2 deg, so no dashed
+// fold shows) but now bends gets its free points (not flattened, within 3 edges of them) pushed onto a plane, as little as
+// possible (weighted plane fit: flattened points weigh 25x, so the plane hugs them). Repeats until every such face is flat,
+// mirrored, centre points stay on z = 0. Refused (nothing changes) when a point would move > 5 mm or > 40% of its shortest
+// edge, a triangle flips or collapses, or it doesn't settle in 300 rounds.
+const SOLVE = {bend: Math.cos(Math.PI / 90), aim: Math.cos(1.5 * Math.PI / 180), heavy: 25, max: .5, frac: .4, ring: 3, its: 300};
+function triNrm(V, t) { const [A, B, C] = t.map(i => V[i]), u = B.map((c, k) => c - A[k]), w = C.map((c, k) => c - A[k]);
+  const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], L = Math.hypot(...n); return {n: n.map(x => x / (L || 1)), a: L / 2}; }
+function foldCos(V, T) { let m = 1; const N = T.map(t => triNrm(V, t).n);   // lowest cos between triangles sharing a hidden fold
+  for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) if (T[i].filter(x => T[j].includes(x)).length === 2) m = Math.min(m, N[i][0] * N[j][0] + N[i][1] * N[j][1] + N[i][2] * N[j][2]);
+  return m; }
+function flatSolve(S0, C, M, tw) {
+  const key = f => f.slice().sort((a, b) => a - b).join(','), tri = (X, fi) => X.T[fi] && X.T[fi].length === X.F[fi].length - 2 ? X.T[fi] : (X.T[fi] = triangulate(X, X.F[fi]));
+  const before = new Map(); S0.F.forEach((f, fi) => { if (f.length > 3) before.set(key(f), foldCos(S0.V, tri(S0, fi))); });
+  const vf = new Map(); C.F.forEach((f, fi) => f.forEach(i => { if (!vf.has(i)) vf.set(i, []); vf.get(i).push(fi); }));
+  const dist = new Map([...M].map(i => [i, 0])), adj = new Map(); edgesOf(C).forEach(([a, b]) => { (adj.get(a) || adj.set(a, []).get(a)).push(b); (adj.get(b) || adj.set(b, []).get(b)).push(a); });
+  for (let q = [...M]; q.length;) { const nq = []; for (const i of q) for (const j of adj.get(i) || []) if (!dist.has(j)) { dist.set(j, dist.get(i) + 1); nq.push(j); } q = nq; }
+  const canMove = i => !M.has(i) && (dist.get(i) ?? 99) <= SOLVE.ring && (!ED.mirrorOn || tw(i) !== -1);
+  const wasFlat = fi => { const b = before.get(key(C.F[fi])); return b !== undefined && b >= SOLVE.bend; };
+  const start = C.V.map(v => v.slice()), W = new Set(), act = new Set(), moved = new Set();
+  M.forEach(i => (vf.get(i) || []).forEach(fi => W.add(fi)));
+  const triBefore = new Map(); C.F.forEach((f, fi) => tri(C, fi).forEach((t, k) => triBefore.set(fi + ':' + k, triNrm(C.V, t))));
+  let it = 0;
+  for (; it < SOLVE.its; it++) {
+    for (const fi of W) if (C.F[fi].length > 3 && wasFlat(fi) && foldCos(C.V, tri(C, fi)) < (act.has(fi) ? SOLVE.aim : SOLVE.bend)) act.add(fi);
+    const todo = [...act].filter(fi => foldCos(C.V, tri(C, fi)) < SOLVE.aim); if (!todo.length) break;
+    const acc = new Map();
+    for (const fi of todo) { const f = C.F[fi], free = f.filter(canMove); if (!free.length) return SOLVE.why = 'locked', null;
+      const {c, n} = planeFit(f.map(i => C.V[i]), f.map(i => free.includes(i) ? 1 : SOLVE.heavy));
+      for (const i of free) { const p = C.V[i], h = (p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1] + (p[2] - c[2]) * n[2], a = acc.get(i) || [0, 0, 0, 0];
+        acc.set(i, [a[0] - h * n[0], a[1] - h * n[1], a[2] - h * n[2], a[3] + 1]); } }
+    for (const [i, a] of acc) { C.V[i] = C.V[i].map((x, k) => x + a[k] / a[3]); moved.add(i); }
+    for (const i of [...acc.keys()]) { const j = tw(i);   // keep it mirrored: twins average; centre points back onto z = 0
+      if (j === i) C.V[i][2] = 0; else if (j >= 0) { if (M.has(j)) return SOLVE.why = 'twin', null; const m = [(C.V[i][0] + C.V[j][0]) / 2, (C.V[i][1] + C.V[j][1]) / 2, (C.V[i][2] - C.V[j][2]) / 2];
+        C.V[i] = m; C.V[j] = [m[0], m[1], -m[2]]; moved.add(j); } }
+    moved.forEach(i => (vf.get(i) || []).forEach(fi => W.add(fi)));
+  }
+  if (it === SOLVE.its) return SOLVE.why = 'no settle', null;
+  const d = {}; let worst = 0;
+  for (const i of moved) { const o = C.V[i].map((x, k) => x - start[i][k]), L = Math.hypot(...o); if (L < 1e-5) continue;
+    const short = Math.min(...(adj.get(i) || []).map(j => Math.hypot(...start[j].map((x, k) => x - start[i][k]))));
+    if (L > SOLVE.max || L > SOLVE.frac * short) return SOLVE.why = 'too far ' + (L * 10).toFixed(1) + ' mm', null;
+    worst = Math.max(worst, L); d[C.ids[i]] = o.map(x => +x.toFixed(4)); }
+  const touched = new Set(); moved.forEach(i => (vf.get(i) || []).forEach(fi => touched.add(fi)));
+  for (const fi of touched) for (const [k, t] of tri(C, fi).entries()) { const b = triBefore.get(fi + ':' + k), a = triNrm(C.V, t);   // nothing flips or collapses
+    if (a.a < 1e-4 || b && b.n[0] * a.n[0] + b.n[1] * a.n[1] + b.n[2] * a.n[2] < .5) return SOLVE.why = 'flip', null; }
+  return {op: {op: 'move', d}, n: Object.keys(d).length, worst, faces: act.size};
+}
+function notPossible() { const p = $('np'); p.hidden = false; clearTimeout(p._t); p._t = setTimeout(() => p.hidden = true, 500); }
 $('bReset').onclick = () => { if (!ED.ops.length) return; ED.ops = []; ED.groups = []; K = null; ED.sel = null; ED.extra = []; replay(); refresh(); meshUI(); };
 $('bCopy').onclick = () => {
   const txt = JSON.stringify(exportObj(), null, 1), ta = $('editOut'); ta.value = txt; ta.hidden = false; ta.select();
-  const done = () => { ta.blur(); $('bCopy').textContent = 'Copied'; setTimeout(() => $('bCopy').textContent = 'Copy edits', 1500); };
+  const done = () => { ta.blur(); const l = $('bCopy').querySelector('span'); l.textContent = 'Copied'; setTimeout(() => l.textContent = 'Copy edits', 1500); };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, () => { try { document.execCommand('copy'); done(); } catch (e) {} });
   else { try { document.execCommand('copy'); done(); } catch (e) {} }
 };
