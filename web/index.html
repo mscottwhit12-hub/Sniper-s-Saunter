@@ -459,9 +459,9 @@ function v2m(o) { return [o.z * 100, o.y * 100, -o.x * 100]; }
 const GROUP_RANK = n => ['ring', 'leg', 'cap', 'socket', 'sole'].indexOf(n.split(':')[0]);
 let ED = null;
 // meshes the editor can load; the first is the default. Edits are saved per mesh build.
-const MESH_FILES = [{file: 'mesh_v15_head3.json', label: 'v15 traced head (default)'}, {file: 'mesh_v14h.json', label: 'v14 hybrid'}, {file: 'mesh.json', label: 'v13, your edit'}];
+const MESH_FILES = [{file: 'mesh_cat_v3r4_sym.json', label: 'cat v3 r4, symmetric (default)'}, {file: 'mesh_v15_head3.json', label: 'v15 traced head'}, {file: 'mesh_v14h.json', label: 'v14 hybrid'}, {file: 'mesh.json', label: 'v13, your edit'}];
 $('meshPick').innerHTML = MESH_FILES.map(m => '<option value="' + m.file + '">' + m.label + '</option>').join('');
-function meshFile() { let f = null; try { f = localStorage.getItem('sniper-mesh-pick2'); } catch (e) {} return MESH_FILES.some(m => m.file === f) ? f : MESH_FILES[0].file; }
+function meshFile() { let f = null; try { f = localStorage.getItem('sniper-mesh-pick3'); } catch (e) {} return MESH_FILES.some(m => m.file === f) ? f : MESH_FILES[0].file; }
 function loadMeshData(file) { return fetch(file || meshFile()).then(r => r.json()).then(prepMesh); }
 function prepMesh(d) {
   {
@@ -874,7 +874,7 @@ function setEditorMesh(B) {
     replay(); refresh(); display(); meshUI();
 }
 $('meshPick').onchange = () => {
-  const f = $('meshPick').value; try { localStorage.setItem('sniper-mesh-pick2', f); } catch (e) {}
+  const f = $('meshPick').value; try { localStorage.setItem('sniper-mesh-pick3', f); } catch (e) {}
   if (BR) setBrush(false); K = null; RC = null; HOV = HOVD = null;
   loadMeshData(f).then(B => { setEditorMesh(B); setView(mode); }).catch(e => flash('Could not load that mesh: ' + e.message));
 };
