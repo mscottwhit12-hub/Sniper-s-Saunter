@@ -152,7 +152,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Edit rig</h2>
     <div class="seg seg3" id="rgMode"><button data-rg="view" class="on">View</button><button data-rg="move">Move joints</button><button data-rg="paint">Paint</button></div>
     <div id="rgMove" hidden><p class="note">Drag a joint dot (Side, Front and Top show the references). Arrows nudge the selected joint 1 mm, Shift 5 mm. Always mirrored L/R; centre joints stay on the centre line. The skin rebinds at once and clips play on the moved joints.</p>
-    <div class="row"><button id="rgReweight" class="on" title="Recompute the automatic weights of the bones a moved joint touches">Re-weight on move</button><button id="rgResetJ">Reset joint</button><button id="rgResetAll">Reset all joints</button></div></div>
+    <div class="row"><button id="rgReweight" class="on" title="Recompute the automatic weights of the bones a moved joint touches">Re-weight on move</button><button id="rgResetJ">Reset joint</button><button id="rgResetAll">Reset all joints</button><button id="rgLockHead" class="on" title="The whole head is rigid on the Head joint: everything in front of the Neck_3 joint (square to the neck) is weighted 100% to Head, and the face joints carry no weight">Head locked</button></div></div>
     <div id="rgPaint" hidden><div class="seg seg3" id="rgOps"><button data-op="add" class="on">Add</button><button data-op="sub">Subtract</button><button data-op="smooth">Smooth</button></div>
     <label for="rgR">Radius <span id="rgRv">20 mm</span></label><input id="rgR" type="range" min="3" max="80" value="20">
     <label for="rgS">Strength <span id="rgSv">25 %</span></label><input id="rgS" type="range" min="1" max="100" value="25">
@@ -1775,7 +1775,8 @@ $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && cl
 // moving a joint re-weights only the bones it touches. Painted vertices keep their painted weights.
 let RG = null, PENDR = null;
 window.sniperRig = () => RG;   // for tests
-const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad)/, RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
+const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
+  RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
 const RG_H = .005, RG_LIMIT = .10, RG_BAND = .02, RG_LIMB_BAND = .08, RG_LIMB_T0 = .45, RG_SCAP = .5;
 function rigSkin(old, md) {
   const sk = old[0].skeleton, bones = sk.bones, NB = bones.length, names = bones.map(b => b.name);
@@ -1813,11 +1814,11 @@ function rigSkin(old, md) {
   for (let i = 0; i < nV; i++) { const L = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= L; N[i * 3 + 1] /= L; N[i * 3 + 2] /= L; }
   RG = {sm, sk, bones, names, NB, nV, P, tris, cv, first, twin, nb: nb.map(s => [...s]), N, pIdx, order, Q, PM, mirB, JP, JP0: JP.map(v => v.clone()), dz,
     zc: (z0 + z1) / 2, build: md.build_id || null, D: new Array(NB).fill(null), auto: new Float32Array(nV * NB), ov: new Map(), undo: [], mode: 'view', reweight: true,
-    paintOp: 'add', vox: rigVoxels(P, nV, tris, N)};
+    paintOp: 'add', vox: rigVoxels(P, nV, tris, N), lockHead: true};
   sk.boneInverses = bones.map(() => new THREE.Matrix4()); rigInverses();
   sm.bind(sk, new THREE.Matrix4());
   // the distances for the rig file's own joints are cached per mesh build (about 2 s to compute)
-  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT; let cd = null;
+  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT + '-headlock'; let cd = null;
   try { cd = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
   if (cd && cd.length === NB && cd.every(a => !a || a.length === nV)) RG.D = cd.map(a => a && Float32Array.from(a, x => x === null ? Infinity : x));
   else { rigDist(null); try { localStorage.setItem(ck, JSON.stringify(RG.D.map(a => a && Array.from(a, x => isFinite(x) ? +x.toFixed(5) : null)))); } catch (e) {} }
@@ -1910,7 +1911,12 @@ function rigW(i) { return RG.ov.get(i) || RG.auto.subarray(i * RG.NB, (i + 1) * 
 function rigUpload() {   // the 4 strongest bones per vertex, normalised, onto every corner of that vertex
   const {nV, NB, cv, sm} = RG, si = sm.geometry.attributes.skinIndex, sw = sm.geometry.attributes.skinWeight, top = [];
   const I = new Uint16Array(nV * 4), Wt = new Float32Array(nV * 4);
-  for (let i = 0; i < nV; i++) { const w = rigW(i); top.length = 0;
+  const hd = RG.names.indexOf('Head'), face = RG.lockHead ? RG.bones.map((b, j) => { let p = RG.pIdx[j]; while (p >= 0 && p !== hd) p = RG.pIdx[p]; return p === hd; }) : null;
+  const hp = RG.JP[RG.pIdx[hd]], hn = RG.JP[hd].clone().sub(hp).normalize();   // plane through Neck_3 (the joint behind Head), so the whole skull is in front of it
+  for (let i = 0; i < nV; i++) { let w = rigW(i); top.length = 0;
+    if (face) { w = w.slice(); for (let j = 0; j < NB; j++) if (face[j] && w[j]) { w[hd] += w[j]; w[j] = 0; }
+      // rigid head: everything in front of that plane is Head only
+      if ((RG.P[i * 3] - hp.x) * hn.x + (RG.P[i * 3 + 1] - hp.y) * hn.y + (RG.P[i * 3 + 2] - hp.z) * hn.z > 0) { w.fill(0); w[hd] = 1; } }
     for (let j = 0; j < NB; j++) if (w[j] > 1e-5) top.push(j);
     top.sort((a, b) => w[b] - w[a]); top.length = Math.min(4, top.length); let s = 0; for (const j of top) s += w[j];
     top.forEach((j, k) => { I[i * 4 + k] = j; Wt[i * 4 + k] = w[j] / (s || 1); }); }
@@ -1951,7 +1957,7 @@ function rigUI() {
   if (!RG || !W) return;
   for (const b of $('rgMode').children) b.classList.toggle('on', b.dataset.rg === RG.mode);
   $('rgMove').hidden = RG.mode !== 'move'; $('rgPaint').hidden = RG.mode !== 'paint';
-  $('rgReweight').classList.toggle('on', RG.reweight);
+  $('rgReweight').classList.toggle('on', RG.reweight); $('rgLockHead').classList.toggle('on', RG.lockHead);
   for (const b of $('rgOps').children) b.classList.toggle('on', b.dataset.op === RG.paintOp);
   const j = activeJoint(), moved = RG.JP.filter((v, k) => !v.equals(RG.JP0[k])).length;
   $('rgInfo').textContent = (j >= 0 ? RG.names[j] + ' moved ' + rigOffsetCm(j).map(c => (c * 10).toFixed(1)).join(', ') + ' mm (fwd, up, right)\n' : '') +
@@ -1964,7 +1970,7 @@ function rigState() {
   if (!RG) return PENDR;
   const off = {}; RG.names.forEach((n, j) => { if (!RG.JP[j].equals(RG.JP0[j])) off[n] = rigOffsetCm(j).map(c => +c.toFixed(4)); });
   const painted = {}; RG.ov.forEach((w, i) => { const o = {}; w.forEach((x, j) => { if (x > 1e-5) o[RG.names[j]] = +x.toFixed(5); }); painted[i] = o; });
-  return {rig_contract: RGM && RGM.contract, mesh_build: RG.build, joint_offsets_cm: off, painted, reweight: RG.reweight};
+  return {rig_contract: RGM && RGM.contract, mesh_build: RG.build, joint_offsets_cm: off, painted, reweight: RG.reweight, lock_head: RG.lockHead};
 }
 function applyRigState(r) {
   if (!r) return; if (!RG) { PENDR = r; return; }
@@ -1973,7 +1979,7 @@ function applyRigState(r) {
   for (const n in (r.joint_offsets_cm || {})) { const j = RG.names.indexOf(n), d = r.joint_offsets_cm[n]; if (j >= 0) RG.JP[j].add(new THREE.Vector3(-d[2] / 100, d[1] / 100, d[0] / 100)); }
   RG.ov = new Map();
   if (r.painted && r.mesh_build === RG.build) for (const i in r.painted) { const w = new Float32Array(RG.NB); for (const n in r.painted[i]) { const j = RG.names.indexOf(n); if (j >= 0) w[j] = r.painted[i][n]; } if (+i < RG.nV) RG.ov.set(+i, w); }
-  RG.reweight = r.reweight !== false;
+  RG.reweight = r.reweight !== false; RG.lockHead = r.lock_head !== false;
   rigApply(); rigDist(null); rigAuto(); rigUpload(); rigUI();
 }
 function rigExport() {
@@ -1992,6 +1998,7 @@ function rigPaintAt(px, py, r) {
   ndc.set(px / r.width * 2 - 1, -(py / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity;
   const hit = ray.intersectObject(RG.sm, false)[0]; if (!hit) return false;
   const j = activeJoint(); if (j < 0) { $('rgInfo').textContent = 'Select the joint to paint first.'; return true; }
+  if (RG.lockHead && /^(Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/.test(RG.names[j])) { $('rgInfo').textContent = 'The head is locked: face joints carry no weight. Paint Head, or turn Head locked off.'; return true; }
   const R = $('rgR').value / 1000, S = $('rgS').value / 100, NB = RG.NB, hitP = new THREE.Vector3();
   const dabs = [[j, hit.point]];
   if (W.mirror && RG.mirB[j] !== j) dabs.push([RG.mirB[j], null]);
@@ -2054,6 +2061,7 @@ window.addEventListener('keydown', e => {
 for (const b of $('rgMode').children) b.onclick = () => { RG.mode = b.dataset.rg; rigUI(); };
 for (const b of $('rgOps').children) b.onclick = () => { RG.paintOp = b.dataset.op; rigUI(); };
 $('rgReweight').onclick = () => { RG.reweight = !RG.reweight; rigUI(); };
+$('rgLockHead').onclick = () => { RG.lockHead = !RG.lockHead; rigUpload(); rigUI(); };
 $('rgUndo').onclick = () => { const s = RG && RG.undo.pop(); if (s) rigRestore(s); };
 $('rgResetJ').onclick = () => { const j = activeJoint(); if (j < 0) return; rigPush(); RG.JP[j].copy(RG.JP0[j]); const t = RG.mirB[j]; RG.JP[t].copy(RG.JP0[t]); rigApply(); rigReweight([j, t]); };
 $('rgResetAll').onclick = () => { rigPush(); RG.JP.forEach((v, j) => v.copy(RG.JP0[j])); rigApply(); rigDist(null); rigAuto(); rigUpload(); rigUI(); };
