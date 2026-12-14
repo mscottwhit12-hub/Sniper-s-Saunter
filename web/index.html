@@ -89,7 +89,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
 </head>
 <body>
 <div id="app">
-  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button><button data-m="head">Head</button></div><select id="model" aria-label="Model"></select></header>
+  <header><h1>Sniper Viewer</h1><div class="tabs" id="tabs"><button data-m="anim" class="on">Animate</button><button data-m="mesh">Mesh edit</button><button data-m="weight">Weights</button></div><select id="model" aria-label="Model"></select></header>
   <div id="ribbon" hidden>
     <div class="rbody">
     <div class="rpage" data-rt="edit"><div class="rgrp"><div class="rcmds"><button id="bDel" class="rb" title="Delete the selected points or edges; the faces around them merge, never a hole"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Delete</span><kbd>X</kbd></button><button id="bRec" class="rb" title="Move one end of the selected edge to another vertex"><svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 16.5L17 7.5"/><path d="M14 19h5v-5"/></svg><span>Reconnect</span><kbd>R</kbd></button><button id="bFlat" class="rb" title="Move the selected points onto their best-fit plane, then merge the faces that end up flat into one"><svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M5 9l3 4 4-6 4 5 3-3"/></svg><span>Flatten</span><kbd>F</kbd></button><button id="bFlatS" class="rb" title="Flatten, then nudge neighbouring points as little as possible so no neighbour face gains a fold. Refused if that would wreck the mesh"><svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M3 13h18" stroke-dasharray="2 2"/><path d="M8 7l3 3 5-6"/></svg><span>Flatten solve</span><kbd>G</kbd></button><button id="bRP" class="rb" title="Reduce poly: Shift+click faces to flatten into one plane, click faces around it to keep flat, Enter applies"><svg viewBox="0 0 24 24"><path d="M3 18l6-12 6 12z" stroke-dasharray="2 2"/><path d="M9 18l6-12 6 12z"/><path d="M3 18h18"/></svg><span>Reduce poly</span><kbd>T</kbd></button></div><div class="rlab">Modify</div></div><div class="rgrp"><div class="rcmds"><button id="bBrush" class="rb" title="Hold the left button on the mesh to smooth. [ ] resize, middle-drag orbits, B or Esc stops"><svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8-6-6z"/><path d="M6 12c-2 1-3 4-3 8 4 0 7-1 8-3"/></svg><span>Brush</span><kbd>B</kbd></button><div class="rsl"><label for="brR">Radius <span id="brRv"></span></label><input id="brR" type="range" min="5" max="100" value="25"><label for="brI">Intensity <span id="brIv"></span></label><input id="brI" type="range" min="1" max="100" value="40"></div></div><div class="rlab">Smooth brush</div></div><div class="rgrp"><div class="rcmds"><button id="bMirror" class="rb on" title="Mirror every edit left/right"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M9 7L4 17h5zM15 7l5 10h-5z"/></svg><span>Mirror</span></button><button id="bUndo" class="rb"><svg viewBox="0 0 24 24"><path d="M9 13L4 8l5-5"/><path d="M4 8h10a6 6 0 010 12h-4"/></svg><span>Undo</span><kbd>Ctrl+Z</kbd></button></div><div class="rlab">Edit</div></div></div>
@@ -162,6 +162,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="row" style="margin-top:6px"><button id="rgUndo">Undo</button><button id="rgSave">Save project</button><button id="rgOpen">Open project</button><button id="rgExport">Export rig</button></div>
     <p class="note" id="rgNote"></p><textarea id="rigOut" hidden readonly aria-label="Exported rig"></textarea>
     <h2>Selected joints</h2>
+    <div class="kv" id="wAnat" style="margin-bottom:6px"></div>
     <div class="kv" id="wSel">Click a joint dot, a joint below, or the mesh.</div>
     <div class="row" style="margin-top:8px"><button id="wMir">Mirror L/R</button><button id="wClear">Clear</button></div>
     <h2>Pose</h2>
@@ -1570,9 +1571,41 @@ function buildWeights(m) {
   fetch('joints.json').then(r => r.json()).then(j => { W.lim = j.joints; weightsUI(); }).catch(() => {});
   // joint list
   $('wJoints').innerHTML = W_GROUPS.map(([label, re]) => '<div class="jg">' + label + '</div><div class="jl">' +
-    names.map((n, i) => re.test(n) ? '<button data-j="' + i + '" class="' + (count[i] ? '' : 'zero') + '" title="' + n + ' · ' + count[i] + ' vertices">' + n + '</button>' : '').join('') + '</div>').join('');
+    names.map((n, i) => re.test(n) ? '<button data-j="' + i + '" class="' + (count[i] ? '' : 'zero') + '" title="' + n + (anatOf(n) ? ' · ' + anatOf(n)[0] : '') + ' · ' + count[i] + ' vertices">' + n + '</button>' : '').join('') + '</div>').join('');
   for (const b of $('wJoints').querySelectorAll('button')) b.onclick = e => { pickJoint(+b.dataset.j, true); };
   return W;
+}
+// what each rig joint stands for in the cat (shown in the Weights tab). Spine/neck levels are approximate: the rig has
+// 9 back and 3 neck joints for the cat's 20 back (13 thoracic + 7 lumbar) and 7 neck vertebrae.
+const ANAT = {Root: ['Rig root, not anatomy', 'On the ground under the hips. Nothing is weighted to it.'],
+  Hips: ['Pelvis / sacrum (sacroiliac joint)', 'Inside the rump, at the top of the pelvis, level with the hip sockets or a little higher.'],
+  Spine_1: ['Lumbosacral joint (L7 to sacrum)', 'Just in front of the pelvis, in the lower half of the back\'s thickness.'],
+  Spine_2: ['Lumbar spine, about L5 to L6', 'Lower back.'], Spine_3: ['Lumbar spine, about L3 to L4', 'Middle of the lower back, the highest point of the arch.'],
+  Spine_4: ['Lumbar spine, about L1 to L2', 'Behind the last rib.'], Spine_5: ['Thoracolumbar joint (T13 to L1)', 'Where the ribs end.'],
+  Spine_6: ['Thoracic spine, about T10 to T11', 'Back of the rib cage.'], Spine_7: ['Thoracic spine, about T7 to T8', 'Middle of the rib cage.'],
+  Spine_8: ['Thoracic spine, about T4 to T5', 'Just behind the shoulder blades.'], Spine_9: ['Cervicothoracic joint (C7 to T1)', 'At the withers, between the tops of the shoulder blades.'],
+  Neck_1: ['Neck, about C5 to C6', 'Base of the neck, low in the neck (the cat\'s neck spine curves down from the withers then up).'],
+  Neck_2: ['Neck, about C3 to C4', 'Middle of the neck, toward the back of it.'], Neck_3: ['Axis, C2', 'Top of the neck just behind the skull.'],
+  Head: ['Atlanto-occipital joint (skull on the atlas, C1)', 'Behind and below the ears, where the skull meets the neck. The head nods about this point.'],
+  Jaw: ['Temporomandibular joint (jaw hinge)', 'Below and slightly in front of the ear, behind the eye, at the back of the cheek.'],
+  Nose: ['Nose tip / nasal cartilage', 'Just behind the nose leather.'],
+  Brow: ['Brow (skin over the eye)', 'Above the eye.'], Ear: ['Base of the ear (ear cartilage)', 'Where the ear meets the skull.'],
+  Eye: ['Eyeball centre', 'Middle of the eye, inside the head.'], LidUpper: ['Upper eyelid', 'Upper edge of the eye.'], LidLower: ['Lower eyelid', 'Lower edge of the eye.'],
+  LipCorner: ['Corner of the mouth', 'At the back end of the mouth line.'], UpperLip: ['Upper lip', 'Below the nose, in front of the whisker pad.'],
+  WhiskerPad: ['Whisker pad (muzzle)', 'The puffy pad the whiskers grow from.'],
+  Scapula: ['Shoulder blade (it slides on the ribs; no bony joint)', 'Top of the shoulder blade, just below and beside the withers.'],
+  Humerus: ['Shoulder joint (scapula to upper arm)', 'Point of the shoulder, front of the chest, about a third of the way down the body.'],
+  Forearm: ['Elbow', 'Back of the front leg, level with the bottom of the chest.'],
+  Carpus: ['Wrist (carpus)', 'The bump partway down the front leg, about a paw-length above the ground.'],
+  Paw_F: ['Front toe joints (metacarpophalangeal)', 'Where the front paw meets the ground, behind the toes.'],
+  Femur: ['Hip joint (pelvis to thigh)', 'In the rump, below and slightly behind the Hips joint, high inside the thigh.'],
+  Tibia: ['Knee (stifle)', 'Front of the hind leg, level with the bottom of the belly, tucked against it.'],
+  Tarsus: ['Ankle (hock)', 'The backward-pointing heel of the hind leg, well above the ground.'],
+  Paw_H: ['Hind toe joints (metatarsophalangeal)', 'Where the hind paw meets the ground, behind the toes.']};
+function anatOf(n) {
+  const side = /_L$/.test(n) ? 'left ' : /_R$/.test(n) ? 'right ' : '', base = n.replace(/_[LR]$/, '');
+  if (/^Tail_\d+$/.test(n)) { const k = +n.slice(5); return ['Tail vertebra, about Cd' + Math.max(1, Math.round((k - .5) * 20 / 14)), k === 1 ? 'Base of the tail, right behind the sacrum.' : k === 14 ? 'Near the tip of the tail.' : 'Along the tail, spaced evenly from base to tip.']; }
+  const a = ANAT[n] || ANAT[base]; return a ? [(side ? side.replace(/^./, c => c.toUpperCase()) : '') + (side ? a[0].replace(/^./, c => c.toLowerCase()) : a[0]), a[1]] : null;
 }
 function mirrorName(n) { return /_L$/.test(n) ? n.replace(/_L$/, '_R') : /_R$/.test(n) ? n.replace(/_R$/, '_L') : null; }
 function pickJoint(j, add) {
@@ -1611,6 +1644,8 @@ function weightsUI() {
     for (let i = 0; i < P.n; i++) for (let k = 0; k < 4; k++) if (gc(sw, i, k) > 1e-4 && W.sel.includes(P.map[gc(si, i, k)])) { touched++; break; } }
   $('wSel').innerHTML = W.sel.length ? W.sel.map((j, k) => (W.cols ? '<span style="color:#' + W_PAL[k % 8].clone().convertLinearToSRGB().getHexString() + '">■</span> ' : '') + W.names[j]).join('\n') + '\n' + touched + ' vertices weighted' : 'Click a joint dot, a joint below, or the mesh.';
   for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('on', W.sel.includes(+b.dataset.j));
+  const aj = activeJoint(), an = aj >= 0 && anatOf(W.names[aj]);
+  $('wAnat').hidden = !an; if (an) $('wAnat').textContent = W.names[aj] + ' = ' + an[0] + '\nPut it: ' + an[1];
   poseUI(); markPosed();
 }
 function restPose() { W.ph = 0; }
@@ -1708,7 +1743,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   const j = jointAt(px, py, r), h = j < 0 ? vertexAt(px, py, r) : null;
   renderer.domElement.style.cursor = j >= 0 ? 'pointer' : '';
   W.hv.visible = !!h; if (h) { W.hv.geometry.attributes.position.setXYZ(0, h.w.x, h.w.y, h.w.z); W.hv.geometry.attributes.position.needsUpdate = true; }
-  $('wHover').textContent = j >= 0 ? 'Joint ' + W.names[j] + ' · ' + W.count[j] + ' vertices' : h ? vertexWeights(h).map(([b, w]) => W.names[b].padEnd(14) + w.toFixed(3)).join('\n') : 'Hover the mesh.';
+  $('wHover').textContent = j >= 0 ? 'Joint ' + W.names[j] + ' · ' + W.count[j] + ' vertices' + (anatOf(W.names[j]) ? '\n' + anatOf(W.names[j])[0] : '') : h ? vertexWeights(h).map(([b, w]) => W.names[b].padEnd(14) + w.toFixed(3)).join('\n') : 'Hover the mesh.';
 });
 renderer.domElement.addEventListener('pointerleave', () => { if (W) { W.hv.visible = false; renderer.domElement.style.cursor = ''; } });
 renderer.domElement.addEventListener('pointerup', e => {
