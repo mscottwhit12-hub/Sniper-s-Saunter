@@ -139,6 +139,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <input type="file" id="projFile" accept=".sniper,.json,application/json" hidden>
     <div id="pastePanel" hidden><textarea id="projIn" aria-label="Paste a project file" placeholder="Paste the contents of a .sniper project file here"></textarea>
     <div class="row" style="margin-top:6px"><button id="bLoadPaste">Load pasted project</button><button id="bCancelPaste">Cancel</button></div></div>
+    <p class="note" id="projNote"></p>
     <p class="note" id="dlNote"></p>
     <textarea id="editOut" hidden readonly aria-label="Edits"></textarea>
     <p class="note" id="meshNote">Edits are a log of moves and cuts on the model build, in cm, keyed by ring and point. Copy them for the model thread to replay in the build.</p>
@@ -148,6 +149,18 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button id="wHeat" class="on">Heat</button><button id="wCols">Colour per joint</button></div>
     <div id="wLegend" style="margin-top:8px"><div class="ramp"></div><div class="row"><span>0</span><span>0.5</span><span>1</span></div></div>
     <p class="note" id="wModeNote">Heat shows the summed weight of the selected joints: blue 0, red 1.</p>
+    <h2>Edit rig</h2>
+    <div class="seg seg3" id="rgMode"><button data-rg="view" class="on">View</button><button data-rg="move">Move joints</button><button data-rg="paint">Paint</button></div>
+    <div id="rgMove" hidden><p class="note">Drag a joint dot (Side, Front and Top show the references). Arrows nudge the selected joint 1 mm, Shift 5 mm. Always mirrored L/R; centre joints stay on the centre line. The skin rebinds at once and clips play on the moved joints.</p>
+    <div class="row"><button id="rgReweight" class="on" title="Recompute the automatic weights of the bones a moved joint touches">Re-weight on move</button><button id="rgResetJ">Reset joint</button><button id="rgResetAll">Reset all joints</button></div></div>
+    <div id="rgPaint" hidden><div class="seg seg3" id="rgOps"><button data-op="add" class="on">Add</button><button data-op="sub">Subtract</button><button data-op="smooth">Smooth</button></div>
+    <label for="rgR">Radius <span id="rgRv">20 mm</span></label><input id="rgR" type="range" min="3" max="80" value="20">
+    <label for="rgS">Strength <span id="rgSv">25 %</span></label><input id="rgS" type="range" min="1" max="100" value="25">
+    <p class="note">Left-drag paints the last selected joint (middle-drag orbits). Mirror L/R paints the twin side too. Painted vertices keep their weights when joints move; the rest follow the automatic weights.</p>
+    <div class="row"><button id="rgClearPaint">Clear painted</button><button id="rgAuto" title="Clear painting and recompute every automatic weight">Auto weights</button></div></div>
+    <div class="kv" id="rgInfo" style="margin-top:8px"></div>
+    <div class="row" style="margin-top:6px"><button id="rgUndo">Undo</button><button id="rgSave">Save project</button><button id="rgOpen">Open project</button><button id="rgExport">Export rig</button></div>
+    <p class="note" id="rgNote"></p><textarea id="rigOut" hidden readonly aria-label="Exported rig"></textarea>
     <h2>Selected joints</h2>
     <div class="kv" id="wSel">Click a joint dot, a joint below, or the mesh.</div>
     <div class="row" style="margin-top:8px"><button id="wMir">Mirror L/R</button><button id="wClear">Clear</button></div>
@@ -169,8 +182,8 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <h2>Joints</h2>
     <div id="wJoints"></div>
     <h2>Keys</h2>
-    <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint (the last one picked is the one the Pose sliders bend)</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span></div>
-    <p class="note">View only. These are the weights in the rig the Animate tab uses; nothing here changes them.</p>
+    <div class="keys"><kbd>Click</kbd><span>select a joint (on the mesh: its strongest joint)</span><kbd>Shift+click</kbd><span>add or remove a joint (the last one picked is the one the Pose sliders bend)</span><kbd>F</kbd><span>flex on / off</span><kbd>Esc</kbd><span>clear the selection</span><kbd>Arrows</kbd><span>Move joints: nudge the selected joint</span><kbd>Ctrl+Z</kbd><span>undo a joint move or paint stroke</span></div>
+    <p class="note">This is the rig the Animate tab plays: the default editor mesh on the rig's skeleton. Joint moves and painting change it live; Save project keeps them, Export rig hands them to the pipeline.</p>
     </div>
     <div id="headPanel" hidden>
     <h2>Head view</h2>
@@ -247,11 +260,11 @@ const refMat = new THREE.MeshBasicMaterial({transparent: true, opacity: .55, dep
 const refPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), refMat); refPlane.renderOrder = -1; refPlane.visible = false; scene.add(refPlane);
 let showRef = true;
 function placeRef() {
-  const key = mode === 'side' && meshMode ? 'sideMesh' : mode, f = FIT[key], t = tex[key];
+  const rigSide = mode === 'side' && weightMode && RG, key = mode === 'side' && (meshMode || rigSide) ? 'sideMesh' : mode, f = FIT[key], t = tex[key];
   refPlane.visible = showRef && !!f && !!t;
   if (!refPlane.visible) return;
   refMat.map = t; refMat.needsUpdate = true; refMat.opacity = $('rOp').value / 100;
-  const s = $('rSz').value / 100, h = f.h * s, w = h * f.a, dx = $('rX').value / 400, dy = $('rY').value / 400 + lift();
+  const s = $('rSz').value / 100, h = f.h * s, w = h * f.a, dx = $('rX').value / 400 + (rigSide ? RG.zc - TARGET.z : 0), dy = $('rY').value / 400 + lift();   // sideMesh is fitted to the editor, which centres the mesh on TARGET
   refPlane.scale.set(w, h, 1); refPlane.rotation.set(0, 0, 0);
   if (mode === 'side') { refPlane.position.set(0.6, f.c[1] + dy, f.c[0] + dx); refPlane.rotation.y = -Math.PI / 2; }
   if (mode === 'front') { refPlane.position.set(-(f.c[0] + dx), f.c[1] + dy, -0.6); }
@@ -304,12 +317,13 @@ function wireOf(sm) {   // a wireframe twin that shares the skinned mesh's skele
   w.bind(sm.skeleton, sm.bindMatrix); w.frustumCulled = false; w.visible = false; return w;
 }
 function loadRig() {
-  return Promise.all([fetch('rig.json').then(r => r.json()).then(j => new Promise((ok, no) => new THREE.GLTFLoader().parse(Uint8Array.from(atob(j.glb), c => c.charCodeAt(0)).buffer, '', ok, no))), fetch('clips.json').then(r => r.json())])
-  .then(([g, C]) => {
+  return Promise.all([fetch('rig.json').then(r => r.json()).then(j => new Promise((ok, no) => new THREE.GLTFLoader().parse(Uint8Array.from(atob(j.glb), c => c.charCodeAt(0)).buffer, '', ok, no))), fetch('clips.json').then(r => r.json()), fetch(MESH_FILES[0].file).then(r => r.json())])
+  .then(([g, C, md]) => {
     const group = new THREE.Group(); group.add(g.scene); scene.add(group);
-    // paint comes from the rig file: vertex colours or per-part material colours; plain orange only if it has none
-    const parts = []; g.scene.traverse(o => { if (o.isSkinnedMesh) parts.push(o); });
-    const sm = parts[0];
+    // the rig file's own mesh (old v12) is swapped for the default editor mesh, skinned here (rigSkin) on the rig's skeleton
+    let parts = []; g.scene.traverse(o => { if (o.isSkinnedMesh) parts.push(o); });
+    g.scene.updateMatrixWorld(true);
+    const sm = rigSkin(parts, md); parts = [sm];
     for (const p of parts) {
       p.frustumCulled = false; const old = p.material;
       const painted = !!p.geometry.attributes.color, tinted = old && old.color && old.color.getHex() !== 0xffffff;
@@ -327,8 +341,10 @@ function loadRig() {
     const hips = C.bones.indexOf('Hips'), hipsParentInv = bones[hips].parent.matrixWorld.clone().invert();
     const helper = new THREE.SkeletonHelper(g.scene); helper.material.depthTest = false; helper.visible = false; scene.add(helper);
     const D = bones.map(() => new THREE.Quaternion());
-    return {group, mesh: sm, parts, wire, helper, clips: C.clips.map(c => Object.assign(c, {nb: bones.length})), note: 'rig ' + C.contract_version,
+    const hipsOff = new THREE.Vector3();   // rig edit: how far the Hips joint moved, added to the clips' hips path
+    return RGM = {group, mesh: sm, parts, wire, helper, clips: C.clips.map(c => Object.assign(c, {nb: bones.length})), note: 'rig ' + C.contract_version, hipsOff, contract: C.contract_version,
       rest() { bones.forEach((b, k) => { b.quaternion.copy(restL[k]); b.position.copy(restP[k]); }); },
+      keepRest() { bones.forEach((b, k) => restP[k].copy(b.position)); },
       apply(c, t) {
         const [i0, i1, u] = frameAt(c, t), A = c.frames[i0], B = c.frames[i1];
         for (let k = 0; k < bones.length; k++) { qa.fromArray(A, k * 4); qb.fromArray(B, k * 4); D[k].copy(qa).slerp(qb, u); }
@@ -338,7 +354,7 @@ function loadRig() {
           qd.copy(D[k]).multiply(restW[k]); bones[k].quaternion.copy(qc.invert()).multiply(qd);
         }
         const H0 = c.hips[i0], H1 = c.hips[i1];
-        va.set(H0[0] + (H1[0] - H0[0]) * u, H0[1] + (H1[1] - H0[1]) * u, H0[2] + (H1[2] - H0[2]) * u).applyMatrix4(hipsParentInv);
+        va.set(H0[0] + (H1[0] - H0[0]) * u, H0[1] + (H1[1] - H0[1]) * u, H0[2] + (H1[2] - H0[2]) * u).add(hipsOff).applyMatrix4(hipsParentInv);
         bones[hips].position.copy(va);
       }};
   });
@@ -459,9 +475,9 @@ function v2m(o) { return [o.z * 100, o.y * 100, -o.x * 100]; }
 const GROUP_RANK = n => ['ring', 'leg', 'cap', 'socket', 'sole'].indexOf(n.split(':')[0]);
 let ED = null;
 // meshes the editor can load; the first is the default. Edits are saved per mesh build.
-const MESH_FILES = [{file: 'mesh_cat_v3r4_sym.json', label: 'cat v3 r4, symmetric (default)'}, {file: 'mesh_v15_head3.json', label: 'v15 traced head'}, {file: 'mesh_v14h.json', label: 'v14 hybrid'}, {file: 'mesh.json', label: 'v13, your edit'}];
+const MESH_FILES = [{file: 'mesh_edited4.json', label: 'edited4, your edit (default, animated)'}, {file: 'mesh_cat_v3r4_sym.json', label: 'cat v3 r4, symmetric'}, {file: 'mesh_v15_head3.json', label: 'v15 traced head'}, {file: 'mesh_v14h.json', label: 'v14 hybrid'}, {file: 'mesh.json', label: 'v13, your edit'}];
 $('meshPick').innerHTML = MESH_FILES.map(m => '<option value="' + m.file + '">' + m.label + '</option>').join('');
-function meshFile() { let f = null; try { f = localStorage.getItem('sniper-mesh-pick3'); } catch (e) {} return MESH_FILES.some(m => m.file === f) ? f : MESH_FILES[0].file; }
+function meshFile() { let f = null; try { f = localStorage.getItem('sniper-mesh-pick4'); } catch (e) {} return MESH_FILES.some(m => m.file === f) ? f : MESH_FILES[0].file; }
 function loadMeshData(file) { return fetch(file || meshFile()).then(r => r.json()).then(prepMesh); }
 function prepMesh(d) {
   {
@@ -874,7 +890,7 @@ function setEditorMesh(B) {
     replay(); refresh(); display(); meshUI();
 }
 $('meshPick').onchange = () => {
-  const f = $('meshPick').value; try { localStorage.setItem('sniper-mesh-pick3', f); } catch (e) {}
+  const f = $('meshPick').value; try { localStorage.setItem('sniper-mesh-pick4', f); } catch (e) {}
   if (BR) setBrush(false); K = null; RC = null; HOV = HOVD = null;
   loadMeshData(f).then(B => { setEditorMesh(B); setView(mode); }).catch(e => flash('Could not load that mesh: ' + e.message));
 };
@@ -1148,7 +1164,8 @@ function projectObj() {
     editor: {mirror: ED.mirrorOn, solid, brush_radius: +$('brR').value, brush_intensity: +$('brI').value},
     view: {tab, mode, persp: persp.position.toArray(), target: ctl.target.toArray(), ortho: ortho.position.toArray(), ortho_target: octl.target.toArray(), zoom: ortho.zoom},
     reference: {show: showRef, opacity: +$('rOp').value, size: +$('rSz').value, x: +$('rX').value, y: +$('rY').value},
-    weights: W ? {sel: W.sel.map(j => W.names[j]), active: W.active >= 0 && W.names[W.active] || null, pose: W.pose, colours: W.cols, mirror: W.mirror, flex_axis: W.ax} : PENDW};
+    weights: W ? {sel: W.sel.map(j => W.names[j]), active: W.active >= 0 && W.names[W.active] || null, pose: W.pose, colours: W.cols, mirror: W.mirror, flex_axis: W.ax} : PENDW,
+    rig: rigState()};
 }
 let PENDW = null;   // Weights state from an opened project, applied when the Weights tab first builds
 function applyWeightsState(w) {
@@ -1171,6 +1188,7 @@ function openProject(text) {
   if (P.editor) { solid = P.editor.solid !== false; if (P.editor.brush_radius) $('brR').value = P.editor.brush_radius; if (P.editor.brush_intensity) $('brI').value = P.editor.brush_intensity; brushUI(); }
   const R = P.reference; if (R) { showRef = R.show !== false; $('bRef').classList.toggle('on', showRef); $('rOp').value = R.opacity; $('rSz').value = R.size; $('rX').value = R.x; $('rY').value = R.y; }
   if (P.weights) { PENDW = P.weights; applyWeightsState(P.weights); }
+  if (P.rig) applyRigState(P.rig);
   const V = P.view || {}, tab = V.tab || 'mesh';
   setTab(tab);
   Promise.resolve(tab === 'weight' ? cache.rig : null).then(() => {
@@ -1186,7 +1204,7 @@ $('bSave').onclick = () => { if (!ED) return; const d = new Date(), stamp = d.to
   download('sniper_' + stamp + '.sniper', JSON.stringify(projectObj()), 'application/json'); };
 $('bOpen').onclick = () => $('projFile').click();
 $('projFile').onchange = () => { const f = $('projFile').files[0]; if (!f) return;
-  f.text().then(t => { $('projNote').textContent = openProject(t); $('projFile').value = ''; }); };
+  f.text().then(t => { $('projNote').textContent = $('rgNote').textContent = openProject(t); $('projFile').value = ''; }); };
 $('bPaste').onclick = () => { $('pastePanel').hidden = false; $('projIn').value = ''; $('projIn').focus(); };
 $('bCancelPaste').onclick = () => { $('pastePanel').hidden = true; };
 $('bLoadPaste').onclick = () => { const msg = openProject($('projIn').value); $('projNote').textContent = msg; if (msg.startsWith('Opened')) $('pastePanel').hidden = true; };
@@ -1202,10 +1220,10 @@ function download(name, text, type) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   // a host page that frames the viewer in a sandbox without allow-downloads silently drops the file, so the text
   // also goes in the box below and on the clipboard
-  const ta = $('editOut'); ta.value = text; ta.hidden = false; ta.focus(); ta.select();
+  const ta = $(weightMode ? 'rigOut' : 'editOut'); ta.value = text; ta.hidden = false; ta.focus(); ta.select();
   let copied = false; try { copied = document.execCommand('copy'); } catch (e) {}
   if (!copied && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
-  $('dlNote').textContent = name + ': if no file appeared, the page host blocked downloads. The text is in the box below' + (copied ? ' and on your clipboard' : '') + '; paste it into a file named ' + name + '.';
+  $(weightMode ? 'rgNote' : 'dlNote').textContent = name + ': if no file appeared, the page host blocked downloads. The text is in the box below' + (copied ? ' and on your clipboard' : '') + '; paste it into a file named ' + name + '.';
 }
 $('bObj').onclick = () => { const m = editedMesh();
   download('sniper_mesh_edited.obj', ['# Sniper mesh edited in the Sniper Viewer mesh editor', '# ' + m.frame, '# base build ' + m.base_build + ', ' + m.V.length + ' vertices, ' + m.F.length + ' faces']
@@ -1530,9 +1548,11 @@ function buildWeights(m) {
     // weight colours live in their own attribute, swapped in for this tab, so the paint stays for Animate
     return {p, g, n, map, anim: p.material, paint: g.attributes.color || null, col: new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3)};
   });
-  const count = names.map(() => 0);   // vertices each joint touches
-  for (const P of parts) { const si = P.g.attributes.skinIndex, sw = P.g.attributes.skinWeight;
+  const count = names.map(() => 0);   // vertices each joint touches (corners, on the rig-edit skin)
+  const recount = () => { count.fill(0); for (const P of parts) { const si = P.g.attributes.skinIndex, sw = P.g.attributes.skinWeight;
     for (let i = 0; i < P.n; i++) { const seen = new Set(); for (let k = 0; k < 4; k++) if (gc(sw, i, k) > 1e-4) seen.add(P.map[gc(si, i, k)]); seen.forEach(b => count[b]++); } }
+    for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('zero', !count[+b.dataset.j]); };
+  recount();
   const dots = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({size: 8, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true}));
   dots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(bones.length * 3), 3));
   dots.geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(bones.length * 3), 3));
@@ -1546,7 +1566,7 @@ function buildWeights(m) {
   const visit = j => { if (seen.has(j)) return; if (pIdx[j] >= 0) visit(pIdx[j]); seen.add(j); order.push(j); }; bones.forEach((b, j) => visit(j));
   const restW = bones.map(b => b.getWorldQuaternion(new THREE.Quaternion())), parentW = bones.map(b => b.parent.getWorldQuaternion(new THREE.Quaternion()));
   const W = {m, bones, names, parts, mat, count, dots, hv, sel: [], cols: false, mirror: false, flex: false, ax: 'bend', ph: 0, hoverJ: -1,
-    pIdx, order, restW, parentW, D: bones.map(() => new THREE.Quaternion()), pose: {}, lim: {}};
+    pIdx, order, restW, parentW, D: bones.map(() => new THREE.Quaternion()), pose: {}, lim: {}, recount};
   fetch('joints.json').then(r => r.json()).then(j => { W.lim = j.joints; weightsUI(); }).catch(() => {});
   // joint list
   $('wJoints').innerHTML = W_GROUPS.map(([label, re]) => '<div class="jg">' + label + '</div><div class="jl">' +
@@ -1633,7 +1653,7 @@ function weightsOn() {
     if (!W) { W = buildWeights(m); W.active = -1; if (PENDW) applyWeightsState(PENDW); }
     for (const P of W.parts) { P.p.material = W.mat; P.g.setAttribute('color', P.col); }
     m.group.visible = true; W.dots.visible = true; if (box) box.visible = true;
-    $('clip').value = -1; pickClip(); recolor(); weightsUI(); display(); setView(mode);
+    $('clip').value = -1; pickClip(); recolor(); weightsUI(); rigUI(); display(); setView(mode);
   });
 }
 function weightsOff() {
@@ -1642,11 +1662,12 @@ function weightsOff() {
   if (!clip) W.m.rest();
   for (const P of W.parts) { P.p.material = P.anim; if (P.paint) P.g.setAttribute('color', P.paint); else P.g.deleteAttribute('color'); }
   W.dots.visible = W.hv.visible = false;
+  ctl.mouseButtons.LEFT = octl.mouseButtons.LEFT = THREE.MOUSE.ROTATE; ctl.mouseButtons.MIDDLE = THREE.MOUSE.DOLLY;
 }
 const wv2 = new THREE.Vector3(), wq = new THREE.Quaternion(), wax = new THREE.Vector3();
 function weightsTick(dt) {
   const pa = W.dots.geometry.attributes.position;
-  if (!clip) applyPose();
+  if (!clip && !RGD) applyPose();
   if (W.flex && W.sel.length && !clip) {
     W.ph += dt; const ang = Math.sin(W.ph * 2.6) * .5;
     W.m.group.updateMatrixWorld(true);
@@ -1672,7 +1693,8 @@ function vertexAt(px, py, r) {
   if (!solid) return null;
   const hit = ray.intersectObjects(W.parts.map(P => P.p), false)[0]; if (!hit || !hit.face) return null;
   const P = W.parts.find(q => q.p === hit.object); let best = null, bd = Infinity;
-  for (const i of [hit.face.a, hit.face.b, hit.face.c]) { P.p.boneTransform(i, wv2); P.p.localToWorld(wv2); const d = wv2.distanceTo(hit.point); if (d < bd) { bd = d; best = {P, i, w: wv2.clone()}; } }
+  for (const i of [hit.face.a, hit.face.b, hit.face.c]) { wv2.fromBufferAttribute(P.g.attributes.position, i); P.p.boneTransform(i, wv2);   // r147: target holds the rest position
+    P.p.localToWorld(wv2); const d = wv2.distanceTo(hit.point); if (d < bd) { bd = d; best = {P, i, w: wv2.clone()}; } }
   return best;
 }
 function vertexWeights(h) {
@@ -1694,6 +1716,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
   const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
   let j = jointAt(px, py, r);
+  if (j < 0 && RG && RG.mode === 'paint') return;
   if (j < 0) { const h = vertexAt(px, py, r); if (h) { const ws = vertexWeights(h); if (ws.length) j = ws[0][0]; } }
   if (j >= 0) pickJoint(j, e.shiftKey || e.ctrlKey || e.metaKey);
 });
@@ -1710,6 +1733,301 @@ $('wClear').onclick = () => { W.sel = []; if (W.flex) restPose(); recolor(); wei
 $('wFlex').onclick = () => { W.flex = !W.flex; if (W.flex && clip) { $('clip').value = -1; pickClip(); } if (!W.flex) restPose(); weightsUI(); };
 for (const b of document.querySelectorAll('[data-ax]')) b.onclick = () => { W.ax = b.dataset.ax; weightsUI(); };
 $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && clip) { W.flex = false; weightsUI(); } });
+// ---- Rig edit (Weights tab): the Animate rig's skin is the default editor mesh (MESH_FILES[0]) on the rig file's
+// skeleton. Joints translate only (rotations and bones stay); the skin rebinds at once (bind = the new rest), and the
+// clips play on the edited skeleton (rotations are world deltas from rest; the hips path shifts with the Hips joint).
+// Weights: geodesic voxel binding (as tools/geoweights.py: distance through the body, smoothstep band, top 4);
+// moving a joint re-weights only the bones it touches. Painted vertices keep their painted weights.
+let RG = null, PENDR = null;
+window.sniperRig = () => RG;   // for tests
+const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad)/, RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
+const RG_H = .005, RG_LIMIT = .10, RG_BAND = .02, RG_LIMB_BAND = .08, RG_LIMB_T0 = .45, RG_SCAP = .5;
+function rigSkin(old, md) {
+  const sk = old[0].skeleton, bones = sk.bones, NB = bones.length, names = bones.map(b => b.name);
+  let z0 = Infinity, z1 = -Infinity;   // the new mesh is centred, nose to tail, where the old one was
+  for (const p of old) { const a = p.geometry.attributes.position; for (let i = 0; i < a.count; i++) { z0 = Math.min(z0, a.getZ(i)); z1 = Math.max(z1, a.getZ(i)); } }
+  const nV = md.V.length, P = new Float32Array(nV * 3), o = new THREE.Vector3();
+  md.V.forEach((v, i) => { m2v(v[0], v[1], v[2], o); P[i * 3] = o.x; P[i * 3 + 1] = o.y; P[i * 3 + 2] = o.z; });
+  let m0 = Infinity, m1 = -Infinity; for (let i = 0; i < nV; i++) { m0 = Math.min(m0, P[i * 3 + 2]); m1 = Math.max(m1, P[i * 3 + 2]); }
+  const dz = (z0 + z1) / 2 - (m0 + m1) / 2; for (let i = 0; i < nV; i++) P[i * 3 + 2] += dz;
+  const tris = []; md.F.forEach(f => triangulate({V: md.V}, f).forEach(t => tris.push(t)));
+  const nC = tris.length * 3, cv = new Int32Array(nC), first = new Int32Array(nV).fill(-1);
+  tris.forEach((t, k) => t.forEach((v, q) => { cv[k * 3 + q] = v; if (first[v] < 0) first[v] = k * 3 + q; }));
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(nC * 3);
+  for (let c = 0; c < nC; c++) for (let q = 0; q < 3; q++) pos[c * 3 + q] = P[cv[c] * 3 + q];
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(nC * 4), 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(nC * 4), 4));
+  g.computeVertexNormals();
+  const sm = new THREE.SkinnedMesh(g, new THREE.MeshStandardMaterial()); sm.frustumCulled = false;
+  old[0].parent.add(sm); for (const p of old) p.parent.remove(p);
+  const pIdx = bones.map(b => bones.indexOf(b.parent)), order = [], seen = new Set();
+  const visit = j => { if (seen.has(j)) return; if (pIdx[j] >= 0) visit(pIdx[j]); seen.add(j); order.push(j); }; bones.forEach((b, j) => visit(j));
+  const JP = bones.map(b => b.getWorldPosition(new THREE.Vector3())), Q = bones.map(b => b.getWorldQuaternion(new THREE.Quaternion()));
+  const PM = bones.map(b => b.parent.matrixWorld.clone());   // used for bones whose parent is outside the skeleton
+  const mirB = names.map(n => { const m = mirrorName(n); return m ? names.indexOf(m) : names.indexOf(n); });
+  // vertex twins (x mirrored), vertex neighbours, vertex normals
+  const twin = new Int32Array(nV).fill(-1);
+  for (let i = 0; i < nV; i++) { if (Math.abs(P[i * 3]) < 5e-4) { twin[i] = i; continue; }
+    let best = -1, bd = 2e-4; for (let j = 0; j < nV; j++) { const d = Math.hypot(P[i * 3] + P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]); if (d < bd) { bd = d; best = j; } } twin[i] = best; }
+  const nb = Array.from({length: nV}, () => new Set());
+  md.F.forEach(f => f.forEach((v, k) => { const w = f[(k + 1) % f.length]; nb[v].add(w); nb[w].add(v); }));
+  const N = new Float32Array(nV * 3);
+  for (const [a, b, c] of tris) { const ax = P[b * 3] - P[a * 3], ay = P[b * 3 + 1] - P[a * 3 + 1], az = P[b * 3 + 2] - P[a * 3 + 2], bx = P[c * 3] - P[a * 3], by = P[c * 3 + 1] - P[a * 3 + 1], bz = P[c * 3 + 2] - P[a * 3 + 2];
+    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; for (const v of [a, b, c]) { N[v * 3] += nx; N[v * 3 + 1] += ny; N[v * 3 + 2] += nz; } }
+  for (let i = 0; i < nV; i++) { const L = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= L; N[i * 3 + 1] /= L; N[i * 3 + 2] /= L; }
+  RG = {sm, sk, bones, names, NB, nV, P, tris, cv, first, twin, nb: nb.map(s => [...s]), N, pIdx, order, Q, PM, mirB, JP, JP0: JP.map(v => v.clone()), dz,
+    zc: (z0 + z1) / 2, build: md.build_id || null, D: new Array(NB).fill(null), auto: new Float32Array(nV * NB), ov: new Map(), undo: [], mode: 'view', reweight: true,
+    paintOp: 'add', vox: rigVoxels(P, nV, tris, N)};
+  sk.boneInverses = bones.map(() => new THREE.Matrix4()); rigInverses();
+  sm.bind(sk, new THREE.Matrix4());
+  // the distances for the rig file's own joints are cached per mesh build (about 2 s to compute)
+  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT; let cd = null;
+  try { cd = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
+  if (cd && cd.length === NB && cd.every(a => !a || a.length === nV)) RG.D = cd.map(a => a && Float32Array.from(a, x => x === null ? Infinity : x));
+  else { rigDist(null); try { localStorage.setItem(ck, JSON.stringify(RG.D.map(a => a && Array.from(a, x => isFinite(x) ? +x.toFixed(5) : null)))); } catch (e) {} }
+  rigAuto(); rigUpload();
+  if (PENDR) { const r = PENDR; PENDR = null; setTimeout(() => applyRigState(r), 0); }
+  return sm;
+}
+function rigInverses() {
+  const one = new THREE.Vector3(1, 1, 1);
+  RG.bones.forEach((b, j) => RG.sk.boneInverses[j].compose(RG.JP[j], RG.Q[j], one).invert());
+}
+// voxelise the body (winding number along z columns); per vertex, the inside voxel one step under its surface
+function rigVoxels(P, nV, tris, N) {
+  const h = RG_H, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < nV; i++) for (let q = 0; q < 3; q++) { lo[q] = Math.min(lo[q], P[i * 3 + q]); hi[q] = Math.max(hi[q], P[i * 3 + q]); }
+  for (let q = 0; q < 3; q++) { lo[q] -= 3 * h; hi[q] += 3 * h; }
+  const nx = Math.ceil((hi[0] - lo[0]) / h) + 1, ny = Math.ceil((hi[1] - lo[1]) / h) + 1, nz = Math.ceil((hi[2] - lo[2]) / h) + 1, n = nx * ny * nz;
+  const cols = new Array(nx * ny), ins = new Uint8Array(n), eps = 1.37e-7;
+  for (const [a, b, c] of tris) {
+    const A = [P[a * 3], P[a * 3 + 1], P[a * 3 + 2]], B = [P[b * 3], P[b * 3 + 1], P[b * 3 + 2]], C = [P[c * 3], P[c * 3 + 1], P[c * 3 + 2]];
+    const den = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]); if (Math.abs(den) < 1e-14) continue;
+    const i0 = Math.max(0, Math.ceil((Math.min(A[0], B[0], C[0]) - lo[0]) / h)), i1 = Math.min(nx - 1, Math.floor((Math.max(A[0], B[0], C[0]) - lo[0]) / h));
+    const j0 = Math.max(0, Math.ceil((Math.min(A[1], B[1], C[1]) - lo[1]) / h)), j1 = Math.min(ny - 1, Math.floor((Math.max(A[1], B[1], C[1]) - lo[1]) / h));
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const x = lo[0] + i * h + eps, y = lo[1] + j * h + eps;
+      const u = ((B[0] - x) * (C[1] - y) - (C[0] - x) * (B[1] - y)) / den, v = ((C[0] - x) * (A[1] - y) - (A[0] - x) * (C[1] - y)) / den, w = 1 - u - v;
+      if (u < 0 || v < 0 || w < 0) continue;
+      (cols[i * ny + j] = cols[i * ny + j] || []).push([u * A[2] + v * B[2] + w * C[2], Math.sign(den)]);
+    }
+  }
+  cols.forEach((cl, ij) => { if (!cl) return; cl.sort((p, q) => p[0] - q[0]); let wn = 0, m = 0;
+    for (let k = 0; k < nz; k++) { const z = lo[2] + k * h; while (m < cl.length && cl[m][0] < z) wn += cl[m++][1]; if (wn) ins[ij * nz + k] = 1; } });
+  const V = {h, lo, nx, ny, nz, n, ins};
+  V.near = (x, y, z) => {   // nearest inside voxel to a point (searching out to 4 voxels)
+    const ci = Math.round((x - lo[0]) / h), cj = Math.round((y - lo[1]) / h), ck = Math.round((z - lo[2]) / h); let best = -1, bd = Infinity;
+    for (let r = 0; r <= 4 && best < 0; r++) for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) for (let k = ck - r; k <= ck + r; k++) {
+      if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) continue; const id = (i * ny + j) * nz + k; if (!ins[id]) continue;
+      const d = Math.hypot(lo[0] + i * h - x, lo[1] + j * h - y, lo[2] + k * h - z); if (d < bd) { bd = d; best = id; } }
+    return best;
+  };
+  V.ctr = id => { const k = id % nz, j = ((id - k) / nz) % ny, i = Math.floor(id / (ny * nz)); return [lo[0] + i * h, lo[1] + j * h, lo[2] + k * h]; };
+  V.sv = new Int32Array(nV); V.sd = new Float32Array(nV);
+  for (let i = 0; i < nV; i++) { const id = V.near(P[i * 3] - N[i * 3] * .75 * h, P[i * 3 + 1] - N[i * 3 + 1] * .75 * h, P[i * 3 + 2] - N[i * 3 + 2] * .75 * h);
+    V.sv[i] = id; if (id >= 0) { const c = V.ctr(id); V.sd[i] = Math.hypot(P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]); } }
+  V.off = []; V.len = [];
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) if (a || b || c) { V.off.push((a * ny + b) * nz + c); V.len.push(h * Math.hypot(a, b, c)); }
+  V.dist = new Float32Array(n);
+  return V;
+}
+function rigSeg(j) {   // a bone's segment: joint to its tip (main child, or a short stub for a leaf)
+  const b = RG.bones[j], a = RG.JP[j], kids = b.children.filter(o => o.isBone).map(o => RG.bones.indexOf(o)).filter(k => k >= 0);
+  const pref = RG_TIP[RG.names[j]], k = pref ? RG.names.indexOf(pref) : kids.length === 1 ? kids[0] : -1;
+  if (k >= 0) return [a, RG.JP[k]];
+  const p = RG.pIdx[j], d = p >= 0 ? a.clone().sub(RG.JP[p]) : new THREE.Vector3(0, 1, 0), L = Math.min(.02, Math.max(.005, d.length() * .3));
+  return [a, a.clone().add(d.normalize().multiplyScalar(L))];
+}
+function rigDist(which) {   // geodesic distance from each bone (or only those in `which`) to every vertex
+  const V = RG.vox, dist = V.dist, off = V.off, len = V.len, ins = V.ins;
+  for (let j = 0; j < RG.NB; j++) {
+    if (which && !which.has(j)) continue;
+    const nm = RG.names[j]; if (RG_SEEDLESS.test(nm)) { RG.D[j] = null; continue; }
+    const [a, e] = rigSeg(j), t0 = /^(Humerus|Femur)/.test(nm) ? RG_LIMB_T0 : 0, L = a.distanceTo(e), ns = Math.max(2, Math.ceil(L / (V.h / 2)));
+    dist.fill(Infinity); let hk = new Float64Array(1 << 16), hv = new Int32Array(1 << 16), hn = 0;
+    const push = (d, id) => { if (hn === hk.length) { const k2 = new Float64Array(hn * 2), v2 = new Int32Array(hn * 2); k2.set(hk); v2.set(hv); hk = k2; hv = v2; }
+      let i = hn++; while (i) { const p = (i - 1) >> 1; if (hk[p] <= d) break; hk[i] = hk[p]; hv[i] = hv[p]; i = p; } hk[i] = d; hv[i] = id; };
+    const pop = () => { const top = hv[0], ld = hk[--hn], lv = hv[hn]; let i = 0;
+      for (;;) { const l = 2 * i + 1; if (l >= hn) break; const m = l + 1 < hn && hk[l + 1] < hk[l] ? l + 1 : l; if (hk[m] >= ld) break; hk[i] = hk[m]; hv[i] = hv[m]; i = m; }
+      hk[i] = ld; hv[i] = lv; return top; };
+    for (let s = 0; s <= ns; s++) { const t = t0 + (1 - t0) * s / ns, id = V.near(a.x + (e.x - a.x) * t, a.y + (e.y - a.y) * t, a.z + (e.z - a.z) * t);
+      if (id >= 0 && dist[id] > 0) { dist[id] = 0; push(0, id); } }
+    while (hn) { const d = hk[0], id = pop(); if (d > dist[id] || d > RG_LIMIT) continue;
+      for (let q = 0; q < 26; q++) { const nid = id + off[q]; if (!ins[nid]) continue; const nd = Math.fround(d + len[q]); if (nd < dist[nid]) { dist[nid] = nd; push(nd, nid); } } }
+    const out = RG.D[j] = new Float32Array(RG.nV);
+    for (let i = 0; i < RG.nV; i++) out[i] = V.sv[i] >= 0 ? dist[V.sv[i]] + V.sd[i] : Infinity;
+  }
+}
+function rigAuto() {   // weights from the distances: bones within the band of the nearest share the vertex (smoothstep)
+  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(n => /^(Humerus|Femur)/.test(n) ? RG_LIMB_BAND : RG_BAND);
+  auto.fill(0);
+  for (let i = 0; i < nV; i++) {
+    let dmin = Infinity; for (let j = 0; j < NB; j++) if (D[j] && D[j][i] < dmin) dmin = D[j][i];
+    const r = i * NB; let s = 0;
+    if (!isFinite(dmin)) { auto[r + names.indexOf('Hips')] = 1; continue; }
+    for (let j = 0; j < NB; j++) { if (!D[j]) continue; const x = Math.max(0, Math.min(1, 1 - (D[j][i] - dmin) / band[j])); const w = x * x * (3 - 2 * x); auto[r + j] = w; s += w; }
+    for (let j = 0; j < NB; j++) auto[r + j] /= s;
+    for (let j = 0; j < NB; j++) if (/^Scapula/.test(names[j]) && auto[r + j]) { auto[r + pIdx[j]] += (1 - RG_SCAP) * auto[r + j]; auto[r + j] *= RG_SCAP; }
+  }
+}
+function rigW(i) { return RG.ov.get(i) || RG.auto.subarray(i * RG.NB, (i + 1) * RG.NB); }
+function rigUpload() {   // the 4 strongest bones per vertex, normalised, onto every corner of that vertex
+  const {nV, NB, cv, sm} = RG, si = sm.geometry.attributes.skinIndex, sw = sm.geometry.attributes.skinWeight, top = [];
+  const I = new Uint16Array(nV * 4), Wt = new Float32Array(nV * 4);
+  for (let i = 0; i < nV; i++) { const w = rigW(i); top.length = 0;
+    for (let j = 0; j < NB; j++) if (w[j] > 1e-5) top.push(j);
+    top.sort((a, b) => w[b] - w[a]); top.length = Math.min(4, top.length); let s = 0; for (const j of top) s += w[j];
+    top.forEach((j, k) => { I[i * 4 + k] = j; Wt[i * 4 + k] = w[j] / (s || 1); }); }
+  for (let c = 0; c < cv.length; c++) for (let k = 0; k < 4; k++) { si.array[c * 4 + k] = I[cv[c] * 4 + k]; sw.array[c * 4 + k] = Wt[cv[c] * 4 + k]; }
+  si.needsUpdate = sw.needsUpdate = true;
+  if (W) { W.recount(); recolor(); weightsUI(); }
+}
+// joints: RG.JP are rest positions (rig space). Bones get local positions from them; rotations are untouched.
+const rq = new THREE.Quaternion(), rv = new THREE.Vector3(), rm = new THREE.Matrix4();
+function rigApply() {
+  const m = RGM; if (!m) return;
+  m.rest();
+  for (const j of RG.order) { const b = RG.bones[j], p = RG.pIdx[j];
+    if (p >= 0) b.position.copy(RG.JP[j]).sub(RG.JP[p]).applyQuaternion(rq.copy(RG.Q[p]).invert());
+    else b.position.copy(RG.JP[j]).applyMatrix4(rm.copy(RG.PM[j]).invert()); }
+  m.keepRest(); m.hipsOff.copy(RG.JP[RG.names.indexOf('Hips')]).sub(RG.JP0[RG.names.indexOf('Hips')]);
+  rigInverses();
+  if (clip) pose(); else m.rest();
+}
+let RGM = null;   // the rig model, once loaded
+function rigAffected(js) {   // bones whose segment depends on these joints: the joint, its parent, its children
+  const out = new Set(); for (const j of js) { out.add(j); if (RG.pIdx[j] >= 0) out.add(RG.pIdx[j]); RG.pIdx.forEach((p, k) => { if (p === j) out.add(k); }); } return out;
+}
+function rigSnap() { return {JP: RG.JP.map(v => v.clone()), ov: new Map([...RG.ov].map(([k, v]) => [k, v.slice()]))}; }
+function rigPush() { RG.undo.push(rigSnap()); if (RG.undo.length > 60) RG.undo.shift(); }
+function rigRestore(s) {
+  const moved = []; s.JP.forEach((v, j) => { if (!v.equals(RG.JP[j])) moved.push(j); RG.JP[j].copy(v); });
+  RG.ov = s.ov; rigApply(); if (moved.length && RG.reweight) { rigDist(rigAffected(moved)); rigAuto(); } rigUpload(); rigUI();
+}
+function rigMoveJoint(j, to) {   // move joint j to `to` (rig space), its mirror twin mirrored; centre joints stay on x = 0
+  const t = RG.mirB[j], out = [j];
+  RG.JP[j].copy(to); if (t === j) RG.JP[j].x = 0; else { RG.JP[t].set(-to.x, to.y, to.z); out.push(t); }
+  rigApply(); return out;
+}
+function rigReweight(js) { if (RG.reweight) { rigDist(rigAffected(js)); rigAuto(); } rigUpload(); rigUI(); }
+function rigOffsetCm(j) { const d = RG.JP[j].clone().sub(RG.JP0[j]); return [d.z * 100, d.y * 100, -d.x * 100]; }   // mesh frame: x nose, y up, z right
+function rigUI() {
+  if (!RG || !W) return;
+  for (const b of $('rgMode').children) b.classList.toggle('on', b.dataset.rg === RG.mode);
+  $('rgMove').hidden = RG.mode !== 'move'; $('rgPaint').hidden = RG.mode !== 'paint';
+  $('rgReweight').classList.toggle('on', RG.reweight);
+  for (const b of $('rgOps').children) b.classList.toggle('on', b.dataset.op === RG.paintOp);
+  const j = activeJoint(), moved = RG.JP.filter((v, k) => !v.equals(RG.JP0[k])).length;
+  $('rgInfo').textContent = (j >= 0 ? RG.names[j] + ' moved ' + rigOffsetCm(j).map(c => (c * 10).toFixed(1)).join(', ') + ' mm (fwd, up, right)\n' : '') +
+    moved + ' joints moved · ' + RG.ov.size + ' vertices painted' + (RG.undo.length ? '' : '');
+  const ctlOff = RG.mode === 'paint';
+  ctl.mouseButtons.LEFT = ctlOff ? null : THREE.MOUSE.ROTATE; ctl.mouseButtons.MIDDLE = ctlOff ? THREE.MOUSE.ROTATE : THREE.MOUSE.DOLLY;
+  octl.mouseButtons.LEFT = ctlOff ? null : THREE.MOUSE.ROTATE;
+}
+function rigState() {
+  if (!RG) return PENDR;
+  const off = {}; RG.names.forEach((n, j) => { if (!RG.JP[j].equals(RG.JP0[j])) off[n] = rigOffsetCm(j).map(c => +c.toFixed(4)); });
+  const painted = {}; RG.ov.forEach((w, i) => { const o = {}; w.forEach((x, j) => { if (x > 1e-5) o[RG.names[j]] = +x.toFixed(5); }); painted[i] = o; });
+  return {rig_contract: RGM && RGM.contract, mesh_build: RG.build, joint_offsets_cm: off, painted, reweight: RG.reweight};
+}
+function applyRigState(r) {
+  if (!r) return; if (!RG) { PENDR = r; return; }
+  rigPush();
+  RG.JP.forEach((v, j) => v.copy(RG.JP0[j]));
+  for (const n in (r.joint_offsets_cm || {})) { const j = RG.names.indexOf(n), d = r.joint_offsets_cm[n]; if (j >= 0) RG.JP[j].add(new THREE.Vector3(-d[2] / 100, d[1] / 100, d[0] / 100)); }
+  RG.ov = new Map();
+  if (r.painted && r.mesh_build === RG.build) for (const i in r.painted) { const w = new Float32Array(RG.NB); for (const n in r.painted[i]) { const j = RG.names.indexOf(n); if (j >= 0) w[j] = r.painted[i][n]; } if (+i < RG.nV) RG.ov.set(+i, w); }
+  RG.reweight = r.reweight !== false;
+  rigApply(); rigDist(null); rigAuto(); rigUpload(); rigUI();
+}
+function rigExport() {
+  const one = new THREE.Vector3(1, 1, 1), joints = RG.names.map((n, j) => { const b = RG.bones[j];
+    return {name: n, parent: RG.pIdx[j] >= 0 ? RG.names[RG.pIdx[j]] : b.parent.name, rest_world_m: RG.JP[j].toArray().map(c => +c.toFixed(6)),
+      offset_cm: rigOffsetCm(j).map(c => +c.toFixed(4)), local_translation_m: b.position.toArray().map(c => +c.toFixed(6)),
+      inverse_bind: new THREE.Matrix4().compose(RG.JP[j], RG.Q[j], one).invert().toArray().map(c => +c.toFixed(7))}; });
+  const weights = []; for (let i = 0; i < RG.nV; i++) { const w = rigW(i), top = [...w.keys()].filter(j => w[j] > 1e-5).sort((a, b) => w[b] - w[a]).slice(0, 4), s = top.reduce((a, j) => a + w[j], 0);
+    weights.push(top.map(j => [RG.names[j], +(w[j] / s).toFixed(5)])); }
+  return {format: 'sniper-rig-edit', version: 1, saved_at: new Date().toISOString(), rig_contract: RGM && RGM.contract, mesh_build: RG.build, mesh_file: MESH_FILES[0].file,
+    note: 'Rig edited in the Sniper Viewer (Weights tab). Joints only translated: bone rotations are the rig file\'s. rest_world_m and local_translation_m are in the rig/viewer frame (m, +X = cat\'s left, y up, +Z = nose); offset_cm is in the mesh frame (cm, x nose, y up, z right). The skin is mesh_file moved by mesh_offset_m (rig frame) after the mesh-to-viewer map (X = -z/100, Y = y/100, Z = x/100). weights: per mesh vertex (index into mesh_file V), top 4, normalised. inverse_bind: column-major, for the glTF skin.',
+    mesh_offset_m: [0, 0, +RG.dz.toFixed(6)], joints, weights};
+}
+// ---- UI and input
+function rigPaintAt(px, py, r) {
+  ndc.set(px / r.width * 2 - 1, -(py / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity;
+  const hit = ray.intersectObject(RG.sm, false)[0]; if (!hit) return false;
+  const j = activeJoint(); if (j < 0) { $('rgInfo').textContent = 'Select the joint to paint first.'; return true; }
+  const R = $('rgR').value / 1000, S = $('rgS').value / 100, NB = RG.NB, hitP = new THREE.Vector3();
+  const dabs = [[j, hit.point]];
+  if (W.mirror && RG.mirB[j] !== j) dabs.push([RG.mirB[j], null]);
+  const posed = i => { hitP.fromBufferAttribute(RG.sm.geometry.attributes.position, RG.first[i]); RG.sm.boneTransform(RG.first[i], hitP); return RG.sm.localToWorld(hitP).clone(); };
+  const hitV = []; for (let i = 0; i < RG.nV; i++) { const d = posed(i).distanceTo(hit.point); if (d < R) hitV.push([i, .5 + .5 * Math.cos(Math.PI * d / R)]); }
+  const jobs = []; for (const [i, f] of hitV) { jobs.push([i, j, f]); if (W.mirror) { const t = RG.twin[i]; if (t >= 0 && (t !== i || RG.mirB[j] !== j)) jobs.push([t, RG.mirB[j], f]); } }
+  const snap = new Map(); if (RG.paintOp === 'smooth') for (const [i] of jobs) if (!snap.has(i)) snap.set(i, rigW(i).slice());
+  for (const [i, b, f] of jobs) {
+    const w = rigW(i).slice(), k = S * f;
+    if (RG.paintOp === 'smooth') { const nb = RG.nb[i]; if (!nb.length) continue;
+      for (let q = 0; q < NB; q++) { let a = 0; for (const n of nb) a += (snap.get(n) || rigW(n))[q]; w[q] += k * (a / nb.length - w[q]); } }
+    else { const old = w[b], nw = RG.paintOp === 'add' ? old + k * (1 - old) : old * (1 - k); w[b] = nw;
+      let o = 0; for (let q = 0; q < NB; q++) if (q !== b) o += w[q];
+      const rest = 1 - nw; if (o > 1e-6) { for (let q = 0; q < NB; q++) if (q !== b) w[q] *= rest / o; } else w[RG.pIdx[b] >= 0 ? RG.pIdx[b] : b] += rest; }
+    let s = 0; for (let q = 0; q < NB; q++) s += w[q]; for (let q = 0; q < NB; q++) w[q] /= s || 1;
+    RG.ov.set(i, w);
+  }
+  rigUpload(); return true;
+}
+let RGD = null;   // drag: {j, plane, resume: [clip index, t]} or {paint: true}
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (!weightMode || !W || !RG || e.button !== 0 || RG.mode === 'view') return;
+  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  if (RG.mode === 'paint') { if (jointAt(px, py, r) >= 0) return; rigPush(); RGD = {paint: true}; rigPaintAt(px, py, r); return; }
+  const j = jointAt(px, py, r); if (j < 0) return;
+  ctl.enabled = octl.enabled = false;
+  const resume = clip ? [+$('clip').value, t] : null; if (clip) { $('clip').value = -1; pickClip(); }
+  W.m.rest(); W.m.group.updateMatrixWorld(true);
+  const n = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), wp = RG.bones[j].getWorldPosition(new THREE.Vector3());
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, wp), q0 = new THREE.Vector3();
+  ndc.set(px / r.width * 2 - 1, -(py / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity; if (!ray.ray.intersectPlane(plane, q0)) q0.copy(wp);
+  rigPush(); RGD = {j, plane, q0, p0: RG.JP[j].clone(), resume, moved: false};   // the drag moves the joint by the cursor's travel
+  pickJoint(j, false);
+}, {capture: true});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!RGD || !weightMode) return;
+  const r = renderer.domElement.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+  if (RGD.paint) { if (e.buttons & 1) rigPaintAt(px, py, r); return; }
+  ndc.set(px / r.width * 2 - 1, -(py / r.height) * 2 + 1); ray.setFromCamera(ndc, cam); ray.far = Infinity; const q = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(RGD.plane, q)) return;
+  RGD.moved = true; RGD.js = rigMoveJoint(RGD.j, RGD.p0.clone().add(q.sub(RGD.q0))); rigUI();
+});
+window.addEventListener('pointerup', () => {
+  if (!RGD) return; const d = RGD; RGD = null;
+  if (d.paint) { rigUI(); return; }
+  ctl.enabled = mode === 'free'; octl.enabled = mode !== 'free';
+  if (d.moved) rigReweight(d.js); else RG.undo.pop();
+  if (d.resume) { $('clip').value = d.resume[0]; pickClip(); t = d.resume[1]; pose(); }
+});
+window.addEventListener('keydown', e => {
+  if (!weightMode || !W || !RG) return;
+  const tag = (e.target && e.target.tagName) || ''; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('rgUndo').onclick(); return; }
+  if (RG.mode !== 'move' || !e.key.startsWith('Arrow')) return;
+  const j = activeJoint(); if (j < 0) return; e.preventDefault();
+  const s = (e.shiftKey ? 5 : 1) / 1000, dir = new THREE.Vector3(e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0, 0).applyQuaternion(cam.quaternion);
+  const ax = [Math.abs(dir.x), Math.abs(dir.y), Math.abs(dir.z)], k = ax.indexOf(Math.max(...ax)), step = new THREE.Vector3(); step.setComponent(k, Math.sign(dir.getComponent(k)) * s);
+  rigPush(); rigReweight(rigMoveJoint(j, RG.JP[j].clone().add(step)));
+});
+for (const b of $('rgMode').children) b.onclick = () => { RG.mode = b.dataset.rg; rigUI(); };
+for (const b of $('rgOps').children) b.onclick = () => { RG.paintOp = b.dataset.op; rigUI(); };
+$('rgReweight').onclick = () => { RG.reweight = !RG.reweight; rigUI(); };
+$('rgUndo').onclick = () => { const s = RG && RG.undo.pop(); if (s) rigRestore(s); };
+$('rgResetJ').onclick = () => { const j = activeJoint(); if (j < 0) return; rigPush(); RG.JP[j].copy(RG.JP0[j]); const t = RG.mirB[j]; RG.JP[t].copy(RG.JP0[t]); rigApply(); rigReweight([j, t]); };
+$('rgResetAll').onclick = () => { rigPush(); RG.JP.forEach((v, j) => v.copy(RG.JP0[j])); rigApply(); rigDist(null); rigAuto(); rigUpload(); rigUI(); };
+$('rgClearPaint').onclick = () => { if (!RG.ov.size) return; rigPush(); RG.ov = new Map(); rigUpload(); rigUI(); };
+$('rgAuto').onclick = () => { rigPush(); RG.ov = new Map(); rigDist(null); rigAuto(); rigUpload(); rigUI(); };
+$('rgSave').onclick = () => startEditor().then(() => $('bSave').onclick());
+$('rgOpen').onclick = () => startEditor().then(() => $('projFile').click());
+$('rgExport').onclick = () => download('sniper_rig_edit.json', JSON.stringify(rigExport()), 'application/json');
+for (const id of ['rgR', 'rgS']) $(id).oninput = () => { $(id + 'v').textContent = $(id).value + (id === 'rgR' ? ' mm' : ' %'); };
 // ---- Head tab: trace the head on close-up side / front / top photos, loft a new head from the outlines, cut a
 // socket in the Mesh edit mesh at the neck plane (x = neck) and bridge the head onto it. 2D view coords (h, v) in cm:
 // side (x, y), front (-z, y), top (z, x) — the same screen axes as the 3D Side / Front / Top views.
