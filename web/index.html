@@ -173,6 +173,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <label for="pZ">Z, roll <span id="pZv"></span></label><input id="pZ" type="range" step="0.5">
     </div>
     <div class="row" style="margin-top:8px"><button id="pReset">Reset joint</button><button id="pResetAll">Reset pose</button></div>
+    <div class="row" style="margin-top:6px"><button id="pSwipe" title="Batting strike: far front paw raised and reaching">Pose: paw swipe</button><button id="pStride" title="Walking, mid stride">Pose: mid stride</button></div>
     <p class="note">Bends the last selected joint within its range of motion from the skeleton (degrees from rest, about the body's axes). Mirror L/R poses the other side to match. Playing a clip hides the pose; Rest pose brings it back.</p>
     <h2>Flex</h2>
     <div class="seg seg3"><button data-ax="bend" class="on">Bend</button><button data-ax="side">Side</button><button data-ax="twist">Twist</button></div>
@@ -1173,7 +1174,7 @@ function applyWeightsState(w) {
   if (!w || !W) return;
   const ix = n => W.names.indexOf(n);
   W.sel = (w.sel || []).map(ix).filter(j => j >= 0); W.active = w.active ? ix(w.active) : -1;
-  W.pose = {}; for (const n in (w.pose || {})) if (ix(n) >= 0) W.pose[n] = w.pose[n].slice(0, 3);
+  W.pose = {}; for (const n in (w.pose || {})) if (ix(n) >= 0 || n === '_hip') W.pose[n] = w.pose[n].slice(0, 3);
   W.cols = !!w.colours; W.mirror = !!w.mirror; W.ax = w.flex_axis || 'bend'; recolor(); weightsUI();
 }
 function openProject(text) {
@@ -1531,6 +1532,7 @@ $('bCopy').onclick = () => {
 };
 // ---- Weights tab (view only): colour the rig's mesh by the skin weights of the selected joints
 let W = null;
+window.sniperW = () => W;   // for tests
 const W_GROUPS = [['Spine and neck', /^(Root|Hips|Spine_\d|Neck_\d)$/], ['Head and face', /^(Head|Jaw|Nose|Brow|Ear|Eye|Lid|Lip|UpperLip|WhiskerPad)/],
   ['Tail', /^Tail_/], ['Front leg L', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_L$/], ['Front leg R', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_R$/],
   ['Hind leg L', /^(Femur|Tibia|Tarsus|Paw_H)_L$/], ['Hind leg R', /^(Femur|Tibia|Tarsus|Paw_H)_R$/]];
@@ -1649,7 +1651,7 @@ function weightsUI() {
   poseUI(); markPosed();
 }
 function restPose() { W.ph = 0; }
-const pe = new THREE.Euler(0, 0, 0, 'YXZ'), pq = new THREE.Quaternion(), pq2 = new THREE.Quaternion();
+const pe = new THREE.Euler(0, 0, 0, 'YXZ'), pq = new THREE.Quaternion(), pq2 = new THREE.Quaternion(), pv = new THREE.Vector3();
 function applyPose() {   // manual pose: Unity Euler (x, y, z) per joint; the x mirror into the viewer frame flips y and z
   W.m.rest();
   for (const j of W.order) {
@@ -1659,6 +1661,8 @@ function applyPose() {   // manual pose: Unity Euler (x, y, z) per joint; the x 
     if (p >= 0) pq2.copy(W.D[p]).multiply(W.restW[p]); else pq2.copy(W.parentW[j]);
     W.bones[j].quaternion.copy(pq2.invert()).multiply(pq.copy(D).multiply(W.restW[j]));
   }
+  const hl = W.pose._hip;   // optional body shift [fwd, up] cm (pose presets: lower or raise the hips)
+  if (hl) { const hb = W.bones[W.names.indexOf('Hips')]; hb.position.add(pv.set(0, hl[1] / 100, hl[0] / 100).applyQuaternion(pq.copy(hb.parent.getWorldQuaternion(pq2)).invert())); }
 }
 function activeJoint() { return W.sel.includes(W.active) ? W.active : W.sel.length ? W.sel[W.sel.length - 1] : -1; }
 function poseUI() {
@@ -1676,6 +1680,17 @@ function setPose(n, e) { if (e.every(v => v === 0)) delete W.pose[n]; else W.pos
   if (clip) { $('clip').value = -1; pickClip(); }
   poseUI(); markPosed();
 });
+// pose presets, matched by eye to the user's reference renders (side view). They need the leg joints at their real
+// anatomical spots (shoulder, elbow, hip, knee, hock): POSE_JOINTS is applied first if no joint has been moved yet.
+const POSE_JOINTS = {"Femur_L": [-2.5, 3.3, 0], "Femur_R": [-2.5, 3.3, 0], "Tibia_L": [3.7, -0.6, 0], "Tibia_R": [3.7, -0.6, 0], "Tarsus_L": [-1.0, 1.0, 0], "Tarsus_R": [-1.0, 1.0, 0], "Humerus_L": [2.2, 2.9, 0], "Humerus_R": [2.2, 2.9, 0], "Forearm_L": [-1.8, 1.6, 0], "Forearm_R": [-1.8, 1.6, 0]};
+const POSES = {swipe: {"_hip": [0, -4], "Hips": [-9, 0, 0], "Spine_7": [-4, 0, 0], "Spine_8": [-4, 0, 0], "Spine_9": [-4, 0, 0], "Neck_3": [-6, 0, 0], "Scapula_L": [-25, 0, 0], "Humerus_L": [-74, 0, 0], "Forearm_L": [-17, 0, 0], "Carpus_L": [45, 0, 0], "Humerus_R": [21, 0, 0], "Femur_R": [34, 0, 0], "Tibia_R": [8, 0, 0], "Femur_L": [-34, 0, 0], "Tibia_L": [46, 0, 0], "Tail_01": [-30, 0, 0], "Tail_07": [25, 0, 0], "Tail_11": [50, 0, 0], "Tarsus_R": [-6, 0, 0]}, stride: {"_hip": [0, -2.2], "Neck_1": [-16, 0, 0], "Head": [11, 0, 0], "Humerus_R": [13, 0, 0], "Humerus_L": [-36, 0, 0], "Forearm_L": [-8, 0, 0], "Carpus_L": [45, 0, 0], "Femur_R": [40, 0, 0], "Tibia_R": [-18, 0, 0], "Femur_L": [-25, 0, 0], "Tibia_L": [28, 0, 0], "Tail_01": [6, 0, 0], "Tail_10": [20, 0, 0], "Tail_13": [35, 0, 0]}};
+function posePreset(k) {
+  if (!W) return;
+  if (clip) { $('clip').value = -1; pickClip(); }
+  if (RG && RG.JP.every((v, j) => v.equals(RG.JP0[j]))) { const st = rigState(); st.joint_offsets_cm = POSE_JOINTS; applyRigState(st); }
+  W.pose = JSON.parse(JSON.stringify(POSES[k])); poseUI(); markPosed();
+}
+$('pSwipe').onclick = () => posePreset('swipe'); $('pStride').onclick = () => posePreset('stride');
 function markPosed() { for (const b of $('wJoints').querySelectorAll('button')) b.classList.toggle('posed', !!W.pose[W.names[+b.dataset.j]]); }
 $('pReset').onclick = () => { const j = activeJoint(); if (j < 0) return; const n = W.names[j]; delete W.pose[n]; const mn = W.mirror && mirrorName(n); if (mn) delete W.pose[mn]; poseUI(); markPosed(); };
 $('pResetAll').onclick = () => { W.pose = {}; poseUI(); markPosed(); };
@@ -1775,6 +1790,7 @@ $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && cl
 // moving a joint re-weights only the bones it touches. Painted vertices keep their painted weights.
 let RG = null, PENDR = null;
 window.sniperRig = () => RG;   // for tests
+window.sniperRigState = r => applyRigState(r);
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
   RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
 const RG_H = .005, RG_LIMIT = .14, RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3;
