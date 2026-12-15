@@ -53,17 +53,21 @@ FRONT_REST_Y, HIP_REST_Y = _hu[1], _fe[1]
 # (deg, + = hock lower, hind crouch); reach: left fore paw over the edge (0..1); scap: shoulder blades lifted (m,
 # standing tall); tail: shape name
 TAILS = {
-    "hook":   [10, 4, 2, 1, 0, 0, 0, 2, 6, 10, 14, 18, 20, 20],     # up from the rump, tip curls over
-    "raised": [22, 6, 3, 2, 1, 1, 0, 0, 1, 3, 6, 9, 12, 14],         # rising, nearly straight
+    "hook":   [30, 8, 4, 2, 0, 0, 0, 2, 6, 10, 14, 18, 20, 20],     # up from the rump, tip curls over
+    "raised": [40, 10, 5, 3, 1, 1, 0, 0, 1, 3, 6, 9, 12, 14],         # rising, nearly straight
     "low":    [30, -2, -6, -6, -3, 0, 3, 6, 10, 14, 16, 16, 14, 12], # back and down, tip curving up
     "lift":   [28, 4, 1, 0, 0, 2, 4, 8, 11, 14, 16, 16, 14, 12],
 }
 Z0 = dict(hR=0, eY=0, flick=0, pLy=0, pRy=0)   # micro channels: head roll, ear swivel, tail-tip flick, front paw lifts
 P_PEER = dict(pelY=0.000, pelZ=0.012, pelP=8, shY=.76, nk=6, hP=70, hY=0, hk=0, reach=0, ear=8, scap=0.0, shZ=-.020, pLz=0, pRz=0, **Z0)
 P_BACK = dict(pelY=-.070, pelZ=-.030, pelP=-10, shY=.80, nk=10, hP=60, hY=0, hk=12, reach=0, ear=6, scap=0.0, shZ=-.045, pLz=-.012, pRz=-.012, **Z0)
-P_TALL = dict(pelY=-.068, pelZ=0.0, pelP=-30, shY=1.0, nk=-19, hP=-2, hY=0, hk=0, reach=0, ear=0, scap=.016, shZ=0.004, pLz=-.012, pRz=-.012, **Z0)
+P_TALL = dict(pelY=-.068, pelZ=0.0, pelP=-30, shY=float(os.environ.get("HES_TALL_SHY", 1.1)), nk=-19, hP=-2, hY=0, hk=0, reach=0, ear=0, scap=.016, shZ=0.004, pLz=-.012, pRz=-.012, **Z0)
 P_DIP = dict(pelY=-.068, pelZ=0.060, pelP=-18, shY=.80, nk=8, hP=56, hY=0, hk=10, reach=0, ear=8, scap=0.0, shZ=-.012, pLz=-.012, pRz=-.012, **Z0)
 P_LEAN = dict(pelY=-.064, pelZ=0.035, pelP=-27, shY=1.0, nk=-14, hP=6, hY=0, hk=4, reach=0, ear=6, scap=.014, shZ=0.004, pLz=-.012, pRz=-.012, **Z0)
+# neck raises (nk < 0) scaled down: on the edited4 mesh the full raise stood the neck straight up with the head on top
+# of the chest; the video's tall cat carries its neck about 60 deg up with the head forward of the chest. Tall
+# shoulders 1.1 (front legs straight, chest up); tails rise higher from the rump (video, Dec 2026 edited4 pass)
+NK_RAISE = float(os.environ.get("HES_NK_RAISE", .35))
 def P(base, **kw): d = dict(base); d.update(kw); return d
 # micro-movement pass (video read at 8 fps): a cat's head moves in quick shifts between still holds, so most keys
 # carry a 4th value, the move time (s) into the key; before it the previous pose holds. hY - = toward the camera (the
@@ -210,7 +214,7 @@ def pose(t, p):
         Rw, Pw = fk(parent, pos, L, off)
         low = [Pw[idx[b]] + Rw[idx[b]] @ (tip[idx[b]] - pos[idx[b]]) for b in ("Head", "Jaw")]
         return max(.015 - 1.2 * max(q[2] - EDGE_Z, 0) - q[1] for q in low)
-    nk = p["nk"]
+    nk = p["nk"] * (NK_RAISE if p["nk"] < 0 else 1.0)
     if head_viol(nk) > 0:
         lo_, hi_ = nk - 40, nk
         for _ in range(30):
