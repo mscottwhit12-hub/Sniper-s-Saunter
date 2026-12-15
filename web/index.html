@@ -1791,10 +1791,11 @@ $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && cl
 // Weights: geodesic voxel binding (as tools/geoweights.py: distance through the body, smoothstep band, top 4);
 // moving a joint re-weights only the bones it touches. Painted vertices keep their painted weights.
 let RG = null, PENDR = null, CLIP_JOINTS = null;
-window.sniperRig = () => RG;   // for tests
+window.sniperRig = () => RG; window.sniperRGM = () => RGM;   // for tests
 window.sniperRigState = r => applyRigState(r);
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
   RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
+const RG_CHAINS = [['Hips', 'Spine_1', 'Spine_2', 'Spine_3', 'Spine_4', 'Spine_5', 'Spine_6', 'Spine_7', 'Spine_8', 'Spine_9', 'Neck_1', 'Neck_2', 'Neck_3'], Array.from({length: 14}, (_, k) => 'Tail_' + String(k + 1).padStart(2, '0'))];
 const RG_H = .005, RG_LIMIT = .14, RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3;
 // blend band per bone (m): a bone shares a vertex with the nearest bone while it is within this much further away.
 // Wide on the trunk (a cat's back bends along its whole length, so each spine joint should reach 2-3 vertebrae
@@ -1943,6 +1944,14 @@ function rigAuto() {   // weights from the distances: bones within the band of t
       for (let j = 0; j < NB; j++) { let a = 0; for (const q of nb) a += auto[q * NB + j]; tmp[r + j] = .5 * auto[r + j] + .5 * a / nb.length; } }
     auto.set(tmp);
   }
+  // a run of short chain bones (spine, neck, tail) spreads a vertex over many bones at ~0.1 each, so the top-4 cut in
+  // rigUpload kept the legs and dropped the spine (the belly rode on the thighs). Collapse each chain's share onto the
+  // two chain bones either side of its weighted centre (same total, same centre): the trunk still bends smoothly.
+  const chains = RG_CHAINS.map(c => c.map(n => names.indexOf(n)).filter(j => j >= 0));
+  for (let i = 0; i < nV; i++) { const r = i * NB;
+    for (const c of chains) { let S = 0, m = 0; c.forEach((j, k) => { S += auto[r + j]; m += k * auto[r + j]; }); if (S < 1e-6) continue;
+      m /= S; const k0 = Math.floor(m), u = m - k0; for (const j of c) auto[r + j] = 0;
+      auto[r + c[k0]] += S * (1 - u); if (u > 0) auto[r + c[k0 + 1]] += S * u; } }
 }
 function rigW(i) { return RG.ov.get(i) || RG.auto.subarray(i * RG.NB, (i + 1) * RG.NB); }
 function rigUpload() {   // the 4 strongest bones per vertex, normalised, onto every corner of that vertex

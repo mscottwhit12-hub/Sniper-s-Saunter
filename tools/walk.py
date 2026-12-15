@@ -18,7 +18,7 @@ NB = len(names)
 # timing from the reference walk video + cat gait studies (Galvez-Lopez 2011: stride frequency 1.898*v^0.628,
 # lateral-sequence walk only; fore stance ~7% longer than hind)
 T = 0.88          # cycle period (s)
-STRIDE = 0.33     # metres per cycle
+STRIDE = 0.38     # metres per cycle
 SPEED = STRIDE / T
 DUTY_H = 0.60     # fraction of cycle each hind paw is on the ground
 DUTY_F = 0.64     # fore paws stay down a little longer
@@ -34,12 +34,14 @@ FRONT_X, HIND_X = _hu[0] + 0.001, _fe[0] + 0.006                       # front p
 # spine (Lumbar6..Thoracic1, + = nose down): slight lumbar arch, then the column dips between the shoulder blades
 # toward the cervicothoracic junction (Macpherson 1998 X-rays; reference video); the neck rises steeply from there
 SPINE_PITCH = [0, -1, -1, 0, 0, 1, 1, 2, 3, 4, 5]
-NECK_PITCH = [-6, -5, -4, -3]                             # neck reaches forward; bend spread evenly so the withers and nape do not fold
-HEAD_PITCH = 16                                      # head world pitch (+ = nose down)
+NECK_PITCH = [0, 0, 1, 1]                             # neck reaches forward, head carried near the withers' height (video); bend spread evenly so the withers and nape do not fold
+HEAD_PITCH = 22                                      # head world pitch (+ = nose down)
 # body heights vs the rest skeleton (m): the Tripo-fitted cat carries its hips/chest a little lower than its rest
 _tr = sk.get("tripo", {})
 HIP_DY = float(os.environ.get("HIP_DY", _tr.get("walk_hip_dy", 0.0)))
-CHEST_DY = float(os.environ.get("CHEST_DY", _tr.get("walk_chest_dy", 0.0)))
+# chest 2 cm higher than the Tripo fit for the main cat (edited4, Dec 2026): with the lower neck and head it matches the
+# reference video's level back line
+CHEST_DY = float(os.environ.get("CHEST_DY", _tr.get("walk_chest_dy", 0.0) + (0.02 if not os.environ.get("SNIPER_CAT") else 0.0)))
 PAW_Y_F, PAW_Y_H = 0.0155, 0.0155                    # toe joint height above the ground when the pad is down (Tripo paws: ~15 mm)
 LIFT_F, LIFT_H = 0.028, 0.012                        # wrist / hock lift in swing (m)
 FRONT_REACH = 0.02                                   # wrist reaches forward just before touchdown (m)

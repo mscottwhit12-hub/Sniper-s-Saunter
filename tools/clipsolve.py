@@ -46,6 +46,37 @@ for sd in "LR":
     LEGS.append(("Humerus_" + sd, "Forearm_" + sd, "Carpus_" + sd, "Paw_F_" + sd))
     LEGS.append(("Femur_" + sd, "Tibia_" + sd, "Tarsus_" + sd, "Paw_H_" + sd))
 
+NECK = [idx[n] for n in ("Neck_1", "Neck_2", "Neck_3") if n in idx]
+def Rx(a): c, s_ = math.cos(a), math.sin(a); return np.array([[1, 0, 0], [0, c, -s_], [0, s_, c]])
+def even_neck(D, fk):
+    """Spread the neck's bend over its three bones, keeping the head joint where it was and the head's own
+    orientation, at the same height: skeleton 2 put almost all of the raise into Neck_3, which stood straight up and pulled the
+    neck into a column on the edited4 mesh. All three bones get the same pitch change from rest (sagittal plane,
+    about the body's x axis), solved so the head joint keeps its height (it may move a little forward or back)."""
+    if len(NECK) < 3 or "Head" not in idx: return D
+    P = fk(D); hd = idx["Head"]; E = P[hd].copy(); base = P[NECK[0]]
+    d = [H[NECK[k + 1] if k < 2 else hd] - H[NECK[k]] for k in range(3)]
+    el = lambda v: math.atan2(v[1], v[2])
+    cur = [D[NECK[k]] @ d[k] for k in range(3)]
+    def end(e0, sl):
+        p = base.copy(); R = []
+        for k in range(3):
+            a = (el(d[k]) + e0 + sl * (k - 1)) - el(cur[k]); r = Rx(-a); R.append(r); p = p + r @ cur[k]
+        return p, R
+    tot = [el(cur[k]) - el(d[k]) for k in range(3)]
+    x = sum(tot) / 3                                  # one even pitch change; it keeps the head joint's height
+    for it in range(30):
+        f = end(x, 0.0)[0][1] - E[1]
+        if abs(f) < 1e-6: break
+        g = (end(x + 1e-5, 0.0)[0][1] - E[1] - f) / 1e-5
+        if abs(g) < 1e-9: return D
+        x = x - f / g
+    p, R = end(x, 0.0)
+    if abs(p[1] - E[1]) > 2e-3: return D               # no even solution: keep skeleton 2's neck
+    D = D.copy()
+    for k in range(3): D[NECK[k]] = R[k] @ D[NECK[k]]
+    return D
+
 def solve(npz):
     S = np.load(npz)
     sn = [str(x) for x in S["names"]]; si = {n: i for i, n in enumerate(sn)}
@@ -97,6 +128,7 @@ def solve(npz):
                 elif names[k] == "Hips": P[k] = hp
                 else: P[k] = P[p] + D[p] @ (H[k] - H[p])
             return P
+        D = even_neck(D, fk)
         D_in = D.copy(); sink = 0.0
         for it in range(20):                                  # legs that can't reach: the body sinks a little
             D = D_in.copy(); P = fk(D); over = 0.0
