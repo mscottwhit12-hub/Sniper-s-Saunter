@@ -1777,7 +1777,19 @@ let RG = null, PENDR = null;
 window.sniperRig = () => RG;   // for tests
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
   RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
-const RG_H = .005, RG_LIMIT = .10, RG_BAND = .02, RG_LIMB_BAND = .08, RG_LIMB_T0 = .45, RG_SCAP = .5;
+const RG_H = .005, RG_LIMIT = .14, RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3;
+// blend band per bone (m): a bone shares a vertex with the nearest bone while it is within this much further away.
+// Wide on the trunk (a cat's back bends along its whole length, so each spine joint should reach 2-3 vertebrae
+// either side), wide at the shoulder and hip (skin slides over the shoulder blade and pelvis, narrow bands pinch),
+// tighter at the elbow, knee, wrist and ankle, which are true hinges.
+function rigBand(n) {
+  if (/^(Hips|Spine_|Neck_)/.test(n)) return .06;
+  if (/^(Humerus|Femur)/.test(n)) return .11;
+  if (/^Scapula/.test(n)) return .07;
+  if (/^Tail_/.test(n)) return .045;
+  if (/^(Forearm|Tibia)/.test(n)) return .045;
+  return .03;   // wrist, ankle, paws, head
+}
 function rigSkin(old, md) {
   const sk = old[0].skeleton, bones = sk.bones, NB = bones.length, names = bones.map(b => b.name);
   let z0 = Infinity, z1 = -Infinity;   // the new mesh is centred, nose to tail, where the old one was
@@ -1818,7 +1830,7 @@ function rigSkin(old, md) {
   sk.boneInverses = bones.map(() => new THREE.Matrix4()); rigInverses();
   sm.bind(sk, new THREE.Matrix4());
   // the distances for the rig file's own joints are cached per mesh build (about 2 s to compute)
-  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT + '-headlock'; let cd = null;
+  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT + '-' + RG_LIMB_T0 + '-headlock'; let cd = null;
   try { cd = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
   if (cd && cd.length === NB && cd.every(a => !a || a.length === nV)) RG.D = cd.map(a => a && Float32Array.from(a, x => x === null ? Infinity : x));
   else { rigDist(null); try { localStorage.setItem(ck, JSON.stringify(RG.D.map(a => a && Array.from(a, x => isFinite(x) ? +x.toFixed(5) : null)))); } catch (e) {} }
@@ -1896,7 +1908,7 @@ function rigDist(which) {   // geodesic distance from each bone (or only those i
   }
 }
 function rigAuto() {   // weights from the distances: bones within the band of the nearest share the vertex (smoothstep)
-  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(n => /^(Humerus|Femur)/.test(n) ? RG_LIMB_BAND : RG_BAND);
+  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(rigBand);
   auto.fill(0);
   for (let i = 0; i < nV; i++) {
     let dmin = Infinity; for (let j = 0; j < NB; j++) if (D[j] && D[j][i] < dmin) dmin = D[j][i];
@@ -1905,6 +1917,13 @@ function rigAuto() {   // weights from the distances: bones within the band of t
     for (let j = 0; j < NB; j++) { if (!D[j]) continue; const x = Math.max(0, Math.min(1, 1 - (D[j][i] - dmin) / band[j])); const w = x * x * (3 - 2 * x); auto[r + j] = w; s += w; }
     for (let j = 0; j < NB; j++) auto[r + j] /= s;
     for (let j = 0; j < NB; j++) if (/^Scapula/.test(names[j]) && auto[r + j]) { auto[r + pIdx[j]] += (1 - RG_SCAP) * auto[r + j]; auto[r + j] *= RG_SCAP; }
+  }
+  // a few passes of surface smoothing (half own, half neighbours' average): softer gradients, no hard seams
+  const tmp = new Float32Array(auto.length);
+  for (let it = 0; it < RG_SMOOTH; it++) {
+    for (let i = 0; i < nV; i++) { const nb = RG.nb[i], r = i * NB; if (!nb.length) { for (let j = 0; j < NB; j++) tmp[r + j] = auto[r + j]; continue; }
+      for (let j = 0; j < NB; j++) { let a = 0; for (const q of nb) a += auto[q * NB + j]; tmp[r + j] = .5 * auto[r + j] + .5 * a / nb.length; } }
+    auto.set(tmp);
   }
 }
 function rigW(i) { return RG.ov.get(i) || RG.auto.subarray(i * RG.NB, (i + 1) * RG.NB); }
