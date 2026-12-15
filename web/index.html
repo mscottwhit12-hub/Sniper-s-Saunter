@@ -325,6 +325,8 @@ function loadRig() {
     // the rig file's own mesh (old v12) is swapped for the default editor mesh, skinned here (rigSkin) on the rig's skeleton
     let parts = []; g.scene.traverse(o => { if (o.isSkinnedMesh) parts.push(o); });
     g.scene.updateMatrixWorld(true);
+    CLIP_JOINTS = C.joint_offsets_cm || null;   // the clips were solved on these joint positions: use them unless a project sets its own
+    if (CLIP_JOINTS && !PENDR) PENDR = {joint_offsets_cm: CLIP_JOINTS, _base: true};
     const sm = rigSkin(parts, md); parts = [sm];
     for (const p of parts) {
       p.frustumCulled = false; const old = p.material;
@@ -1788,7 +1790,7 @@ $('clip').addEventListener('change', () => { if (weightMode && W && W.flex && cl
 // clips play on the edited skeleton (rotations are world deltas from rest; the hips path shifts with the Hips joint).
 // Weights: geodesic voxel binding (as tools/geoweights.py: distance through the body, smoothstep band, top 4);
 // moving a joint re-weights only the bones it touches. Painted vertices keep their painted weights.
-let RG = null, PENDR = null;
+let RG = null, PENDR = null, CLIP_JOINTS = null;
 window.sniperRig = () => RG;   // for tests
 window.sniperRigState = r => applyRigState(r);
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
@@ -2009,9 +2011,10 @@ function rigState() {
 }
 function applyRigState(r) {
   if (!r) return; if (!RG) { PENDR = r; return; }
-  rigPush();
+  if (!r._base) rigPush();
   RG.JP.forEach((v, j) => v.copy(RG.JP0[j]));
-  for (const n in (r.joint_offsets_cm || {})) { const j = RG.names.indexOf(n), d = r.joint_offsets_cm[n]; if (j >= 0) RG.JP[j].add(new THREE.Vector3(-d[2] / 100, d[1] / 100, d[0] / 100)); }
+  const jo = r.joint_offsets_cm && Object.keys(r.joint_offsets_cm).length ? r.joint_offsets_cm : CLIP_JOINTS || {};
+  for (const n in jo) { const j = RG.names.indexOf(n), d = jo[n]; if (j >= 0) RG.JP[j].add(new THREE.Vector3(-d[2] / 100, d[1] / 100, d[0] / 100)); }
   RG.ov = new Map();
   if (r.painted && r.mesh_build === RG.build) for (const i in r.painted) { const w = new Float32Array(RG.NB); for (const n in r.painted[i]) { const j = RG.names.indexOf(n); if (j >= 0) w[j] = r.painted[i][n]; } if (+i < RG.nV) RG.ov.set(+i, w); }
   RG.reweight = r.reweight !== false; RG.lockHead = r.lock_head !== false;
