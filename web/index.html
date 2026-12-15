@@ -120,6 +120,11 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
       <span class="time" id="time">0.00 / 0.00 s</span>
     </div>
     <label for="scrub">Scrub</label><input id="scrub" type="range" min="0" max="1000" value="0">
+    <h2>Poses</h2>
+    <div class="row"><button id="pzNext" style="min-width:96px">Next pose</button><button id="pzRest">Rest</button></div>
+    <div class="row" style="margin-top:6px"><select id="pzSel" aria-label="Pose" style="flex:1"></select><button id="pzGo">Go</button></div>
+    <div class="kv" id="pzInfo" style="min-height:0">Rest pose.</div>
+    <p class="note">Next pose moves the cat to the next of your 11 reference poses; Go moves it to the one picked. Speed above slows the move.</p>
     </div>
     <div id="meshPanel" hidden>
     <h2>Selected</h2>
@@ -349,6 +354,19 @@ function loadRig() {
     return RGM = {group, mesh: sm, parts, wire, helper, clips: C.clips.map(c => Object.assign(c, {nb: bones.length})), note: 'rig ' + C.contract_version, hipsOff, contract: C.contract_version,
       rest() { bones.forEach((b, k) => { b.quaternion.copy(restL[k]); b.position.copy(restP[k]); }); },
       keepRest() { bones.forEach((b, k) => restP[k].copy(b.position)); },
+      names: C.bones,
+      applyQ(Q, hip) {   // a pose from per-bone local deltas (body axes, like the Weights tab's pose sliders) + a hips shift [fwd, up] (m)
+        const done = new Uint8Array(bones.length);
+        const f = k => { if (done[k]) return D[k]; const p = pIdx[k]; if (p >= 0) D[k].copy(f(p)); else D[k].identity(); if (Q[k]) D[k].multiply(Q[k]); done[k] = 1; return D[k]; };
+        for (let k = 0; k < bones.length; k++) f(k);
+        for (let k = 0; k < bones.length; k++) {
+          const p = pIdx[k];
+          if (p < 0) qc.copy(parentW[k]); else qc.copy(D[p]).multiply(restW[p]);
+          qd.copy(D[k]).multiply(restW[k]); bones[k].quaternion.copy(qc.invert()).multiply(qd);
+          bones[k].position.copy(restP[k]);
+        }
+        if (hip) { const hb = bones[hips]; hb.parent.updateMatrixWorld(true); hb.position.add(va.set(0, hip[1], hip[0]).applyQuaternion(qc.copy(hb.parent.getWorldQuaternion(qd)).invert())); }
+      },
       apply(c, t) {
         const [i0, i1, u] = frameAt(c, t), A = c.frames[i0], B = c.frames[i1];
         for (let k = 0; k < bones.length; k++) { qa.fromArray(A, k * 4); qb.fromArray(B, k * 4); D[k].copy(qa).slerp(qb, u); }
@@ -433,6 +451,7 @@ for (const id of ['rOp', 'rSz', 'rX', 'rY']) $(id).oninput = placeRef;
 let box = null;
 function pickClip() {
   if (!M) return;
+  if (+$('clip').value >= 0 && PZ.on) { PZ.on = false; PZ.segs = []; PZ.cur = -1; PZ.Q = null; PZ.hip = [0, 0]; pzUI(); }
   const i = +$('clip').value; clip = i >= 0 ? M.clips[i] : null; t = 0;
   if (box) { scene.remove(box); box = null; }
   M.group.position.y = 0;
@@ -456,6 +475,103 @@ function pose() {
   $('scrub').value = Math.round(t / clip.len * 1000);
 }
 
+// --- pose player (Animate > Poses): the user's reference poses, and cat-like moves between them.
+// A pose is the Weights tab's format: per joint [x, y, z] degrees about body axes (x + = nose down / limb back), plus
+// _hip [fwd, up] cm. Moves: each joint turns on its own window (head and neck lead, the front, the trunk, the hind legs,
+// the tail trails: overlap and follow-through), slerped with a smootherstep ease; the lowest point of the skinned mesh
+// is kept on the ground every frame. Moves between postures that a cat can't do in one go (standing to lying on its
+// back) pass through a bridge pose, the way a cat lies down through a loaf and rolls from its side.
+const PZ_POSES = [
+  {k: 'loaf', label: 'Crouch loaf', c: 'lie'},
+  {k: 'sneak', label: 'Sneak (stalking creep)', c: 'stand'},
+  {k: 'pounce', label: 'Pounce wind-up', c: 'stand'},
+  {k: 'stretch', label: 'Morning stretch', c: 'stand'},
+  {k: 'swipe', label: 'Paw swipe', c: 'stand'},
+  {k: 'turn', label: 'Full-body sharp turn', c: 'stand'},
+  {k: 'hiss', label: 'Backward retreat (hiss)', c: 'stand'},
+  {k: 'clean', label: 'Cleaning back leg', c: 'sit'},
+  {k: 'chin', label: 'Chin-rest idle', c: 'lie'},
+  {k: 'sleep', label: 'Curled-up sleep', c: 'lie'},
+  {k: 'roll', label: 'Side roll (belly up)', c: 'back'},
+];
+// keyed by eye against the user's 11 reference renders (Dec 2026), 3/4 views
+const PZ_DEF = {
+  loaf: {"_hip": [0, -9], "Humerus_L": [70, 0, 0], "Forearm_L": [-150, 0, 0], "Carpus_L": [70, 0, 0], "Paw_F_L": [10, 0, 0], "Femur_L": [-75, 0, 0], "Tibia_L": [145, 0, 0], "Tarsus_L": [-70, 0, 0], "Neck_1": [-5, 0, 0], "Head": [0, 0, 0], "Tail_01": [-55, 0, 0], "Tail_02": [-15, -20, 0], "Tail_04": [0, -25, 0], "Tail_06": [0, -25, 0], "Tail_08": [0, -25, 0], "Tail_10": [0, -25, 0], "Tail_12": [0, -25, 0], "Tail_14": [0, -20, 0], "Humerus_R": [70, 0, 0], "Forearm_R": [-150, 0, 0], "Carpus_R": [70, 0, 0], "Paw_F_R": [10, 0, 0], "Femur_R": [-75, 0, 0], "Tibia_R": [145, 0, 0], "Tarsus_R": [-70, 0, 0]},
+  sneak: {"Hips": [2, 0, 0], "Humerus_L": [55, 0, -8], "Forearm_L": [-95, 0, 0], "Carpus_L": [40, 0, 0], "Femur_L": [-55, 0, 0], "Tibia_L": [85, 0, 0], "Tarsus_L": [-30, 0, 0], "Neck_1": [22, 0, 0], "Neck_3": [5, 0, 0], "Head": [-25, 0, 0], "Tail_01": [-12, 0, 0], "Tail_10": [12, 0, 0], "Tail_13": [18, 0, 0], "Humerus_R": [55, 0, 8], "Forearm_R": [-95, 0, 0], "Carpus_R": [40, 0, 0], "Femur_R": [-55, 0, 0], "Tibia_R": [85, 0, 0], "Tarsus_R": [-30, 0, 0]},
+  pounce: {"_hip": [0, -3], "Hips": [14, 0, 0], "Spine_7": [4, 0, 0], "Spine_8": [4, 0, 0], "Humerus_L": [45, 0, 0], "Forearm_L": [-80, 0, 0], "Carpus_L": [35, 0, 0], "Femur_L": [-10, 0, 0], "Tibia_L": [15, 0, 0], "Tarsus_L": [-5, 0, 0], "Neck_1": [10, 0, 0], "Head": [-30, 0, 0], "Tail_01": [20, 0, 0], "Tail_06": [10, 0, 0], "Tail_12": [-15, 0, 0], "Humerus_R": [45, 0, 0], "Forearm_R": [-80, 0, 0], "Carpus_R": [35, 0, 0], "Femur_R": [-10, 0, 0], "Tibia_R": [15, 0, 0], "Tarsus_R": [-5, 0, 0]},
+  stretch: {"_hip": [-2, -2], "Hips": [22, 0, 0], "Spine_5": [-3, 0, 0], "Spine_6": [-3, 0, 0], "Humerus_L": [-55, 0, 0], "Forearm_L": [-15, 0, 0], "Carpus_L": [10, 0, 0], "Femur_L": [-15, 0, 0], "Tibia_L": [10, 0, 0], "Tarsus_L": [0, 0, 0], "Neck_1": [-5, 0, 0], "Head": [-35, 0, 0], "Tail_01": [60, 0, 0], "Tail_05": [10, 0, 0], "Tail_10": [-10, 0, 0], "Tail_13": [-20, 0, 0], "Humerus_R": [-55, 0, 0], "Forearm_R": [-15, 0, 0], "Carpus_R": [10, 0, 0], "Femur_R": [-15, 0, 0], "Tibia_R": [10, 0, 0], "Tarsus_R": [0, 0, 0]},
+  swipe: {"_hip": [0, -4], "Hips": [-9, 0, 0], "Spine_7": [-4, 0, 0], "Spine_8": [-4, 0, 0], "Spine_9": [-4, 0, 0], "Neck_3": [-6, 0, 0], "Scapula_L": [-25, 0, 0], "Humerus_L": [-74, 0, 0], "Forearm_L": [-17, 0, 0], "Carpus_L": [45, 0, 0], "Humerus_R": [21, 0, 0], "Femur_R": [34, 0, 0], "Tibia_R": [8, 0, 0], "Femur_L": [-34, 0, 0], "Tibia_L": [46, 0, 0], "Tail_01": [-30, 0, 0], "Tail_07": [25, 0, 0], "Tail_11": [50, 0, 0], "Tarsus_R": [-6, 0, 0]},
+  turn: {"_hip": [0, -4], "Hips": [0, -8, 0], "Spine_5": [0, 10, 0], "Spine_6": [0, 10, 0], "Spine_7": [0, 12, 0], "Spine_8": [0, 12, 0], "Spine_9": [0, 10, 0], "Neck_1": [10, 18, 0], "Neck_3": [0, 15, 0], "Head": [-10, 15, 0], "Humerus_L": [30, 0, -20], "Forearm_L": [-40, 0, 0], "Humerus_R": [-20, 0, 15], "Forearm_R": [-20, 0, 0], "Femur_L": [-30, 0, -10], "Tibia_L": [40, 0, 0], "Femur_R": [10, 0, 10], "Tibia_R": [20, 0, 0], "Tail_01": [15, -15, 0], "Tail_05": [0, -15, 0], "Tail_10": [-10, -10, 0]},
+  hiss: {"Hips": [-4, 0, 0], "Spine_3": [-5, 0, 0], "Spine_4": [-5, 0, 0], "Spine_6": [4, 0, 0], "Humerus_L": [-50, 0, -10], "Forearm_L": [60, 0, 0], "Carpus_L": [40, 0, 0], "Humerus_R": [55, 0, 0], "Forearm_R": [-95, 0, 0], "Carpus_R": [35, 0, 0], "Femur_L": [-75, 0, 0], "Tibia_L": [105, 0, 0], "Tarsus_L": [-35, 0, 0], "Femur_R": [-70, 0, 0], "Tibia_R": [100, 0, 0], "Tarsus_R": [-35, 0, 0], "Neck_1": [-5, 0, 0], "Head": [-5, -15, 0], "Tail_01": [-25, 0, 0], "Tail_06": [10, 0, 0], "Tail_11": [15, 0, 0]},
+  clean: {"_hip": [-6, -6], "Hips": [-55, 0, 0], "Spine_6": [12, 0, 0], "Spine_7": [12, 0, 0], "Spine_8": [10, 0, 0], "Spine_9": [8, 0, 0], "Humerus_L": [45, 0, 0], "Humerus_R": [45, 0, 0], "Forearm_R": [-5, 0, 0], "Forearm_L": [-5, 0, 0], "Femur_R": [-35, 0, 10], "Tibia_R": [130, 0, 0], "Tarsus_R": [-40, 0, 0], "Femur_L": [-120, 0, -25], "Tibia_L": [35, 0, 0], "Tarsus_L": [-10, 0, 0], "Neck_1": [25, 0, 0], "Neck_3": [15, 0, 0], "Head": [35, -20, 0], "Tail_01": [-60, 0, 0], "Tail_04": [-10, -20, 0], "Tail_08": [0, -25, 0], "Tail_12": [0, -25, 0]},
+  chin: {"_hip": [0, -12], "Hips": [0, 0, 15], "Humerus_L": [-65, 0, 0], "Forearm_L": [-15, 0, 0], "Carpus_L": [20, 0, 0], "Humerus_R": [-60, 0, 0], "Forearm_R": [-20, 0, 0], "Carpus_R": [20, 0, 0], "Femur_L": [60, 0, -20], "Tibia_L": [-10, 0, 0], "Tarsus_L": [20, 0, 0], "Femur_R": [50, 0, 30], "Tibia_R": [30, 0, 0], "Tarsus_R": [-30, 0, 0], "Neck_1": [25, 0, 0], "Neck_3": [10, 0, 0], "Head": [10, 0, 0], "Tail_01": [-30, 0, 0], "Tail_05": [0, -15, 0], "Tail_10": [0, -20, 0]},
+  sleep: {"_hip": [0, 0], "Hips": [0, 0, -80], "Spine_2": [18, 0, 0], "Spine_3": [18, 0, 0], "Spine_4": [18, 0, 0], "Spine_5": [18, 0, 0], "Spine_6": [18, 0, 0], "Spine_7": [18, 0, 0], "Spine_8": [15, 0, 0], "Spine_9": [12, 0, 0], "Neck_1": [30, 0, 0], "Neck_3": [20, 0, 0], "Head": [35, 0, -10], "Humerus_L": [20, 0, 0], "Forearm_L": [-110, 0, 0], "Carpus_L": [60, 0, 0], "Humerus_R": [30, 0, 0], "Forearm_R": [-120, 0, 0], "Carpus_R": [60, 0, 0], "Femur_L": [-80, 0, 0], "Tibia_L": [120, 0, 0], "Tarsus_L": [-40, 0, 0], "Femur_R": [-70, 0, 0], "Tibia_R": [110, 0, 0], "Tarsus_R": [-40, 0, 0], "Tail_01": [-35, 0, 0], "Tail_03": [-30, 0, 0], "Tail_05": [-25, 0, 0], "Tail_07": [-25, 0, 0], "Tail_09": [-25, 0, 0], "Tail_11": [-25, 0, 0], "Tail_13": [-20, 0, 0]},
+  roll: {"Hips": [0, 0, 125], "Spine_5": [-6, 0, 10], "Spine_7": [-6, 0, 10], "Spine_9": [0, 0, 10], "Humerus_L": [-95, 0, 0], "Forearm_L": [-70, 0, 0], "Carpus_L": [70, 0, 0], "Humerus_R": [-80, 0, 0], "Forearm_R": [-80, 0, 0], "Carpus_R": [60, 0, 0], "Femur_L": [-90, 0, -10], "Tibia_L": [70, 0, 0], "Tarsus_L": [-40, 0, 0], "Femur_R": [-75, 0, 15], "Tibia_R": [60, 0, 0], "Tarsus_R": [-30, 0, 0], "Neck_1": [-15, 0, 25], "Neck_3": [-5, 0, 15], "Head": [-15, 0, 25], "Tail_01": [-10, 0, 0], "Tail_05": [0, 15, 0], "Tail_10": [0, 15, 0]}
+};
+const PZ = {on: false, cur: -1, Q: null, hip: [0, 0], segs: [], t: 0};
+function pzTarget(k) {   // -> {Q: quats per rig bone (null = rest), hip: [fwd, up] m}
+  const P = PZ_DEF[k] || {}, Q = M.names.map(n => { const e = P[n]; return e ? new THREE.Quaternion().setFromEuler(new THREE.Euler(e[0] * Math.PI / 180, -(e[1] || 0) * Math.PI / 180, -(e[2] || 0) * Math.PI / 180, 'YXZ')) : null; });
+  const h = P._hip || [0, 0]; return {Q, hip: [h[0] / 100, h[1] / 100]};
+}
+const PZ_BRIDGE = {stand: {sit: [], lie: ['loaf'], back: ['loaf', 'chin']}, sit: {stand: [], lie: ['loaf'], back: ['loaf', 'chin']},
+  lie: {stand: ['loaf'], sit: ['loaf'], lie: [], back: ['chin']}, back: {stand: ['chin', 'loaf'], sit: ['chin', 'loaf'], lie: ['chin'], back: []}};
+function pzRoute(a, b) {
+  const ca = a < 0 ? 'stand' : PZ_POSES[a].c, cb = PZ_POSES[b].c, ka = a < 0 ? null : PZ_POSES[a].k, kb = PZ_POSES[b].k;
+  let via = ((PZ_BRIDGE[ca] || {})[cb] || []).filter(k => k !== ka && k !== kb);
+  if (ca === 'lie' && cb === 'lie' && (ka === 'loaf' || kb === 'loaf')) via = [];
+  return via.map(k => PZ_POSES.findIndex(p => p.k === k)).concat([b]);
+}
+function pzWindow(n) {   // [start, length] as fractions of the move
+  if (/^(Neck|Head|Jaw|Ear|Eye|Lid|Brow|Nose|Lip|Whisker)/.test(n)) return [0, .7];
+  if (/^(Spine_[6-9]|Scapula|Humerus|Forearm|Carpus|Paw_F)/.test(n)) return [.1, .72];
+  if (/^(Femur|Tibia|Tarsus|Paw_H)/.test(n)) return [.22, .72];
+  if (/^Tail/.test(n)) return [.28 + .012 * +n.slice(5), .62];
+  return [.06, .76];   // Hips, lower spine
+}
+const pzEase = u => { u = Math.max(0, Math.min(1, u)); return u * u * u * (u * (u * 6 - 15) + 10); };
+function pzGo(b) {
+  if (!M || !M.applyQ) return;
+  if (clip) { $('clip').value = -1; pickClip(); }
+  PZ.on = true; if (!PZ.Q) PZ.Q = M.names.map(() => new THREE.Quaternion());
+  const from = {Q: PZ.Q.map(q => q.clone()), hip: PZ.hip.slice()};
+  PZ.segs = []; let prev = from;
+  for (const i of pzRoute(PZ.cur, b)) {
+    const to = pzTarget(PZ_POSES[i].k); to.Q = to.Q.map(q => q || new THREE.Quaternion());
+    let ang = 0; to.Q.forEach((q, k) => { ang = Math.max(ang, prev.Q[k].angleTo(q)); });
+    const dur = Math.max(.8, Math.min(2.4, .7 + 1.2 * ang / Math.PI + 4 * Math.hypot(to.hip[0] - prev.hip[0], to.hip[1] - prev.hip[1])));
+    PZ.segs.push({from: prev, to, dur, i}); prev = to;
+  }
+  PZ.t = 0; PZ.cur = b; $('pzSel').value = b; pzUI();
+}
+function pzApply(st) { M.applyQ(st.Q, st.hip); pzGround(); }
+const pzV = new THREE.Vector3();
+function pzGround() {   // the lowest point of the skinned mesh rests on the ground
+  if (!RG) return; M.group.position.y = 0; M.group.updateMatrixWorld(true);
+  const sm = M.mesh; let lo = Infinity;
+  const pa = sm.geometry.attributes.position;   // r147 boneTransform skins the point passed in
+  for (let i = 0; i < RG.nV; i++) { pzV.fromBufferAttribute(pa, RG.first[i]); sm.boneTransform(RG.first[i], pzV); pzV.applyMatrix4(sm.matrixWorld); if (pzV.y < lo) lo = pzV.y; }
+  if (isFinite(lo)) M.group.position.y = -lo;
+}
+function pzTick(dt) {
+  if (!PZ.segs.length) return;
+  const sg = PZ.segs[0]; PZ.t += dt * +$('speed').value;
+  const u = Math.min(1, PZ.t / sg.dur);
+  PZ.Q.forEach((q, k) => { const [s0, L] = pzWindow(M.names[k]); q.slerpQuaternions(sg.from.Q[k], sg.to.Q[k], pzEase((u - s0) / L)); });
+  const uh = pzEase((u - .06) / .76); PZ.hip = [0, 1].map(a => sg.from.hip[a] + (sg.to.hip[a] - sg.from.hip[a]) * uh);
+  pzApply({Q: PZ.Q, hip: PZ.hip});
+  if (u >= 1) { PZ.segs.shift(); PZ.t = 0; pzUI(); }
+}
+function pzStop() { PZ.on = false; PZ.segs = []; PZ.cur = -1; PZ.Q = null; PZ.hip = [0, 0]; if (M) { M.group.position.y = 0; if (!clip) M.rest(); } pzUI(); }
+function pzUI() {
+  const busy = PZ.segs.length; $('pzInfo').textContent = !PZ.on ? 'Rest pose.' : (busy ? 'Moving to ' : 'Holding ') + PZ_POSES[PZ.cur].label + (busy > 1 ? ' (through ' + PZ.segs.slice(0, -1).map(s => PZ_POSES[s.i].label.toLowerCase()).join(', ') + ')' : '') + '.';
+}
+PZ_POSES.forEach((p, i) => $('pzSel').append(new Option((i + 1) + '. ' + p.label, i)));
+$('pzNext').onclick = () => pzGo((PZ.cur + 1) % PZ_POSES.length);
+$('pzGo').onclick = () => pzGo(+$('pzSel').value);
+$('pzRest').onclick = pzStop;
+window.sniperPoses = {_dur: () => PZ.segs.reduce((a, s) => a + s.dur, 0), go: pzGo, stop: pzStop, list: PZ_POSES, def: PZ_DEF, show(k) { if (!M) return; if (clip) { $('clip').value = -1; pickClip(); } PZ.on = true; const st = pzTarget(k); PZ.Q = st.Q.map(q => q || new THREE.Quaternion()); PZ.hip = st.hip; PZ.segs = []; PZ.cur = PZ_POSES.findIndex(p => p.k === k); pzApply({Q: PZ.Q, hip: PZ.hip}); },
+  cam(az, el, d, ty, tx, tz) { const T = new THREE.Vector3(tx || 0, ty === undefined ? .12 : ty, tz === undefined ? .08 : tz); ctl.target.copy(T); persp.position.set(T.x + d * Math.cos(el) * Math.sin(az), T.y + d * Math.sin(el), T.z + d * Math.cos(el) * Math.cos(az)); ctl.update(); }};
+
 // --- loop
 let prev = performance.now(), hold = 0;
 renderer.setAnimationLoop(now => {
@@ -465,6 +581,7 @@ renderer.setAnimationLoop(now => {
     if (t >= clip.len) { if (clip.loop) t %= clip.len; else { hold += dt; t = clip.len; if (hold > 1) { t = 0; hold = 0; } } }
     pose();
   }
+  if (!clip && PZ.on && M && M.applyQ && !weightMode && !meshMode) pzTick(dt);
   if (meshMode && BR) brushTick(dt);
   if (weightMode && W) weightsTick(dt);
   (mode === 'free' ? ctl : octl).update();
