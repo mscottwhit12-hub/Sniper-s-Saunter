@@ -45,6 +45,9 @@ header select{margin-left:auto;max-width:220px}
 .rtabs button.on{background:#2e3035;color:var(--ink);box-shadow:inset 0 -2px 0 var(--acc)}
 #np{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);z-index:5;background:#3a1d1d;border:1px solid #d9534f;color:#ffd6d4;font-weight:600;padding:12px 22px;border-radius:6px;pointer-events:none;box-shadow:0 6px 24px #0008}
 #np[hidden]{display:none}
+#view #kfTL{position:absolute;inset:auto 0 0 0;width:100%;height:58px;z-index:3;background:#202226ee;border-top:1px solid var(--line);cursor:pointer}
+#view #kfTL[hidden]{display:none}
+#kfTL:not([hidden]) ~ #hud{bottom:66px}
 #view{position:relative;background:#2b2d31;grid-row:3}
 aside{grid-row:3}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
@@ -99,7 +102,7 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     </div>
     <div class="rtabs" id="rtabs"><button data-rt="edit" class="on">Edit</button><button data-rt="eval">Evaluate</button><button data-rt="view">View</button><button data-rt="file">File</button></div>
   </div>
-  <div id="view"><div id="load">Loading model…</div><canvas id="headCv" hidden style="z-index:2"></canvas><div id="np" hidden>Not possible</div><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
+  <div id="view"><div id="load">Loading model…</div><canvas id="headCv" hidden style="z-index:2"></canvas><div id="np" hidden>Not possible</div><canvas id="kfTL" hidden></canvas><div id="hud">Drag to orbit, right-drag to pan, wheel to zoom</div></div>
   <aside>
     <div id="viewPanel">
     <h2>View</h2>
@@ -180,6 +183,15 @@ textarea{width:100%;height:90px;font:12px ui-monospace,monospace;color:var(--ink
     <div class="row" style="margin-top:8px"><button id="pReset">Reset joint</button><button id="pResetAll">Reset pose</button></div>
     <div class="row" style="margin-top:6px"><button id="pSwipe" title="Batting strike: far front paw raised and reaching">Pose: paw swipe</button><button id="pStride" title="Walking, mid stride">Pose: mid stride</button></div>
     <p class="note">Bends the last selected joint within its range of motion from the skeleton (degrees from rest, about the body's axes). Mirror L/R poses the other side to match. Playing a clip hides the pose; Rest pose brings it back.</p>
+    <h2>Keyframes</h2>
+    <div class="row"><select id="kfSrc" aria-label="Start from" style="flex:1"></select><button id="kfLoad" title="A clip replaces the keys (edit it, then Save clip); a pose becomes a key at the playhead">Load</button></div>
+    <div class="row" style="margin-top:6px"><button id="kfKey" title="Key the whole current pose at the playhead">Key (I)</button><button id="kfDel" title="Delete the selected key">Delete key (Alt+I)</button><button id="kfAuto" title="Slider changes key themselves at the playhead">Auto key</button></div>
+    <div class="row" style="margin-top:6px"><button id="kfPlay" style="min-width:76px">Play</button><button id="kfPrev" title="Previous key">◀ Key</button><button id="kfNext" title="Next key">Key ▶</button><button id="kfLoop" class="on">Loop</button><button id="kfEase" class="on" title="Ease in and out of each key (off = linear)">Ease</button></div>
+    <label for="kfLen">Length <span id="kfLenV"></span></label><input id="kfLen" type="range" min="0.3" max="20" step="0.1" value="2">
+    <div class="row" style="margin-top:6px"><input id="kfName" aria-label="Clip name" placeholder="Clip name" style="flex:1;min-height:34px;background:#1f2024;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:0 8px"><button id="kfSave" title="Save as a clip in Animate's clip list (kept in this browser)">Save clip</button></div>
+    <div class="row" style="margin-top:6px"><button id="kfPose" title="Save the current pose over the reference pose picked above (kept in this browser); Animate's Next pose uses it">Save as pose</button><button id="kfExport" title="Copy the keys and the baked clip as JSON">Export</button><button id="kfClear">Clear keys</button></div>
+    <div class="kv" id="kfInfo" style="margin-top:6px"></div>
+    <p class="note">The timeline under the view shows the keys: click or drag on it to scrub, drag a diamond to move a key, click one to select it. Space plays. Keys hold the whole pose; between keys each joint turns the short way (slerp).</p>
     <h2>Flex</h2>
     <div class="seg seg3"><button data-ax="bend" class="on">Bend</button><button data-ax="side">Side</button><button data-ax="twist">Twist</button></div>
     <div class="row" style="margin-top:6px"><button id="wFlex">Flex selected</button></div>
@@ -416,7 +428,7 @@ function pickModel() {
   if (!cache[def.key]) cache[def.key] = def.load();
   $('load') && ($('load').style.display = '');
   cache[def.key].then(m => {
-    M = m; m.group.visible = true;
+    M = m; m.group.visible = true; if (m === RGM) kfInject(m);
     $('hud').textContent = (m.note.startsWith('rig') ? 'Rig version ' + m.note.slice(4) + '   ' : '') + 'Drag to orbit, right-drag to pan, wheel to zoom';
     $('clip').innerHTML = '<option value="-1">Rest pose</option>' + m.clips.map((c, i) => '<option value="' + i + '">' + c.label + ' (' + c.len.toFixed(2) + ' s)</option>').join('');
     $('clip').value = 0; $('load').style.display = 'none'; display(); pickClip();
@@ -583,7 +595,7 @@ renderer.setAnimationLoop(now => {
   }
   if (!clip && PZ.on && M && M.applyQ && !weightMode && !meshMode) pzTick(dt);
   if (meshMode && BR) brushTick(dt);
-  if (weightMode && W) weightsTick(dt);
+  if (weightMode && W) { if (KF.playing) kfTick(dt); weightsTick(dt); }
   (mode === 'free' ? ctl : octl).update();
   renderer.render(scene, cam);
 });
@@ -1086,7 +1098,7 @@ function setTab(m) {
   if (weightMode && m !== 'weight') weightsOff();
   meshMode = on; weightMode = m === 'weight';
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.m === m);
-  $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('weightPanel').hidden = !weightMode; $('model').hidden = on || weightMode;
+  $('animPanel').hidden = on; $('meshPanel').hidden = !on; $('weightPanel').hidden = !weightMode; $('kfTL').hidden = !weightMode; if (!weightMode) KF.playing = false; $('model').hidden = on || weightMode;
   ribbonOn(on);
   if (weightMode) { weightsOn(); return; }
   if (M) { M.group.visible = !on; M.helper.visible = !on && skelOn; }
@@ -1784,7 +1796,7 @@ function applyPose() {   // manual pose: Unity Euler (x, y, z) per joint; the x 
     W.bones[j].quaternion.copy(pq2.invert()).multiply(pq.copy(D).multiply(W.restW[j]));
   }
   const hl = W.pose._hip;   // optional body shift [fwd, up] cm (pose presets: lower or raise the hips)
-  if (hl) { const hb = W.bones[W.names.indexOf('Hips')]; hb.position.add(pv.set(0, hl[1] / 100, hl[0] / 100).applyQuaternion(pq.copy(hb.parent.getWorldQuaternion(pq2)).invert())); }
+  if (hl) { const hb = W.bones[W.names.indexOf('Hips')]; hb.position.add(pv.set((hl[2] || 0) / 100, hl[1] / 100, hl[0] / 100).applyQuaternion(pq.copy(hb.parent.getWorldQuaternion(pq2)).invert())); }
 }
 function activeJoint() { return W.sel.includes(W.active) ? W.active : W.sel.length ? W.sel[W.sel.length - 1] : -1; }
 function poseUI() {
@@ -2583,6 +2595,138 @@ window.addEventListener('keydown', e => {
   if (e.key === 'x' || e.key === 'X' || e.key === 'Delete') { if (H.hov) { hPush(); H.tr[v][H.hov.k].splice(H.hov.i, 1); H.hov = null; changed(); } return; }
   if (e.key === 'Backspace') { const P = H.tr[v][H.act[v]]; if (P.length) { e.preventDefault(); hPush(); P.pop(); changed(); } }
 });
+// ---- Keyframes (Weights tab, with the Pose sliders): keys hold a whole pose (Euler per joint, like W.pose, + _hip);
+// between keys each joint slerps. Clips load as keys (frame deltas -> joint Eulers), saved clips bake back to the clips.json format.
+const KF = {keys: [], t: 0, len: 2, loop: true, ease: true, auto: false, playing: false, sel: -1, name: '', from: null, drag: null};
+const KF_FPS = 30, kfE = new THREE.Euler(0, 0, 0, 'YXZ'), kfQa = new THREE.Quaternion(), kfQb = new THREE.Quaternion();
+const kfQ = e => new THREE.Quaternion().setFromEuler(kfE.set(e[0] * Math.PI / 180, -e[1] * Math.PI / 180, -e[2] * Math.PI / 180, 'YXZ'));
+const kfEul = q => { kfE.setFromQuaternion(q, 'YXZ'); return [kfE.x * 180 / Math.PI, -kfE.y * 180 / Math.PI, -kfE.z * 180 / Math.PI].map(v => Math.round(v * 100) / 100); };
+const kfCopy = P => JSON.parse(JSON.stringify(P || {}));
+function kfSample(t) {   // -> pose map at time t
+  const K = KF.keys; if (!K.length) return {}; if (K.length === 1 || t <= K[0].t) return kfCopy(K[0].pose);
+  if (t >= K[K.length - 1].t) return kfCopy(K[K.length - 1].pose);
+  let i = 0; while (K[i + 1].t < t) i++;
+  const a = K[i], b = K[i + 1]; let u = (t - a.t) / (b.t - a.t || 1); if (KF.ease) u = u * u * (3 - 2 * u);
+  const out = {}, names = new Set([...Object.keys(a.pose), ...Object.keys(b.pose)]);
+  for (const n of names) { if (n === '_hip') continue; const ea = a.pose[n] || [0, 0, 0], eb = b.pose[n] || [0, 0, 0];
+    const e = kfEul(kfQa.copy(kfQ(ea)).slerp(kfQb.copy(kfQ(eb)), u)); if (e.some(v => Math.abs(v) > .01)) out[n] = e; }
+  const ha = a.pose._hip || [0, 0, 0], hb = b.pose._hip || [0, 0, 0];
+  if (a.pose._hip || b.pose._hip) out._hip = [0, 1, 2].map(k => (ha[k] || 0) + ((hb[k] || 0) - (ha[k] || 0)) * u);
+  return out;
+}
+function kfShow() { if (!W || !KF.keys.length) return; W.pose = kfSample(KF.t); poseUI(); markPosed(); }
+function kfTick(dt) { KF.t += dt; if (KF.t > KF.len) { if (KF.loop) KF.t %= KF.len; else { KF.t = KF.len; KF.playing = false; } } kfShow(); kfDraw(); kfUI(); }
+function kfAt(t) { return KF.keys.findIndex(k => Math.abs(k.t - t) < .5 / KF_FPS); }
+function kfSnap(t) { return Math.max(0, Math.min(KF.len, Math.round(t * KF_FPS) / KF_FPS)); }
+function kfKey() { if (!W) return; const P = kfCopy(W.pose), i = kfAt(KF.t);
+  if (i >= 0) KF.keys[i].pose = P; else { KF.keys.push({t: kfSnap(KF.t), pose: P}); KF.keys.sort((a, b) => a.t - b.t); }
+  KF.sel = kfAt(KF.t); kfDraw(); kfUI(); }
+function kfDel() { if (KF.sel < 0) return; KF.keys.splice(KF.sel, 1); KF.sel = -1; kfShow(); kfDraw(); kfUI(); }
+function kfSeek(t) { KF.t = Math.max(0, Math.min(KF.len, t)); kfShow(); kfDraw(); kfUI(); }
+// clip -> keys: frame deltas D (body axes, parent first) to per-joint Eulers; hips path to _hip offsets (cm, from rest)
+function kfRigInfo(m) {
+  const by = {}; m.mesh.skeleton.bones.forEach(b => by[b.name] = b); const bones = m.names.map(n => by[n]);
+  const hb = by.Hips; m.rest(); m.group.updateMatrixWorld(true); const rest = hb.getWorldPosition(new THREE.Vector3()).sub(m.hipsOff);
+  return {pIdx: bones.map(b => bones.indexOf(b.parent)), rest};
+}
+function kfFromClip(c) {
+  const m = RGM, R = kfRigInfo(m), n = c.frames.length, step = n > 90 ? Math.ceil(n / 90) : 1, keys = [], D = [], inv = new THREE.Quaternion(), r = new THREE.Quaternion();
+  for (let f = 0; f < n; f += step) { const F = c.frames[f], pose = {};
+    for (let k = 0; k < m.names.length; k++) D[k] = new THREE.Quaternion().fromArray(F, k * 4);
+    m.names.forEach((nm, k) => { const p = R.pIdx[k]; r.copy(p >= 0 ? inv.copy(D[p]).invert() : inv.identity()).multiply(D[k]); const e = kfEul(r); if (e.some(v => Math.abs(v) > .05)) pose[nm] = e; });
+    const H = c.hips[f]; pose._hip = [(H[2] - R.rest.z) * 100, (H[1] - R.rest.y) * 100, (H[0] - R.rest.x) * 100].map(v => Math.round(v * 100) / 100);
+    keys.push({t: f / c.fps, pose}); }
+  if (!c.loop && (n - 1) % step) { const k = kfFromClip(Object.assign({}, c, {frames: [c.frames[n - 1]], hips: [c.hips[n - 1]], fps: 1, loop: true})).keys[0]; k.t = (n - 1) / c.fps; keys.push(k); }
+  return {keys, len: c.loop ? n / c.fps : (n - 1) / c.fps};
+}
+function kfBake(K) {   // keys -> clips.json clip on the rig's bones
+  const m = RGM, R = kfRigInfo(m), save = {keys: KF.keys, ease: KF.ease}; KF.keys = K.keys; KF.ease = K.ease !== false;
+  const n = Math.max(2, Math.round(K.len * KF_FPS) + (K.loop ? 0 : 1)), frames = [], hips = [], D = m.names.map(() => new THREE.Quaternion());
+  for (let f = 0; f < n; f++) { const P = kfSample(f / KF_FPS), F = [];
+    m.names.forEach((nm, k) => { const p = R.pIdx[k]; D[k].copy(p >= 0 ? D[p] : kfQa.identity()); if (P[nm]) D[k].multiply(kfQ(P[nm])); F.push(...D[k].toArray().map(v => +v.toFixed(5))); });
+    const h = P._hip || [0, 0, 0]; frames.push(F); hips.push([R.rest.x + (h[2] || 0) / 100, R.rest.y + h[1] / 100, R.rest.z + h[0] / 100].map(v => +v.toFixed(5))); }
+  KF.keys = save.keys; KF.ease = save.ease;
+  return {fps: KF_FPS, loop: K.loop, len: K.loop ? n / KF_FPS : (n - 1) / KF_FPS, frames, hips, box: K.box || null, label: K.name, nb: m.names.length, mine: true};
+}
+const kfStore = () => { try { return JSON.parse(localStorage.getItem('sniper-my-clips') || '[]'); } catch (e) { return []; } };
+const kfPoseStore = () => { try { return JSON.parse(localStorage.getItem('sniper-my-poses') || '{}'); } catch (e) { return {}; } };
+function kfInject(m) {   // saved clips -> the rig's clip list (once); saved poses -> the reference poses
+  if (m._kf) return; m._kf = true;
+  for (const K of kfStore()) { const i = m.clips.findIndex(c => c.label === K.name); const c = kfBake(K); if (i >= 0) m.clips[i] = c; else m.clips.push(c); }
+  Object.assign(PZ_DEF, kfPoseStore()); kfSrcList();
+}
+function kfSrcList() {
+  const cl = RGM ? RGM.clips.map((c, i) => '<option value="c' + i + '">Clip: ' + c.label + '</option>').join('') : '';
+  $('kfSrc').innerHTML = '<option value="new">New (no keys)</option>' + cl + PZ_POSES.map(p => '<option value="p' + p.k + '">Pose: ' + p.label + '</option>').join('') + '<option value="rest">Pose: rest</option>';
+}
+function kfClipOptions() { if (M !== RGM) return; const v = $('clip').value;
+  $('clip').innerHTML = '<option value="-1">Rest pose</option>' + M.clips.map((c, i) => '<option value="' + i + '">' + c.label + ' (' + c.len.toFixed(2) + ' s)</option>').join(''); $('clip').value = v; }
+$('kfLoad').onclick = () => { if (!W || !RGM) return; const v = $('kfSrc').value; KF.playing = false;
+  if (v === 'new') { KF.keys = []; KF.name = ''; KF.from = null; KF.box = null; }
+  else if (v[0] === 'c') { const c = RGM.clips[+v.slice(1)], r = kfFromClip(c); KF.keys = r.keys; KF.len = Math.round(r.len * 10) / 10 || r.len; KF.len = r.len; KF.loop = c.loop; KF.name = c.label; KF.from = c.label; KF.box = c.box || null; KF.t = 0; }
+  else { W.pose = v === 'rest' ? {} : kfCopy(PZ_DEF[v.slice(1)]); kfKey(); }
+  $('kfName').value = KF.name; $('kfLen').value = KF.len; kfShow(); kfDraw(); kfUI(); };
+$('kfKey').onclick = kfKey; $('kfDel').onclick = kfDel;
+$('kfAuto').onclick = () => { KF.auto = !KF.auto; kfUI(); };
+$('kfPlay').onclick = () => { if (!KF.keys.length) return; KF.playing = !KF.playing; if (KF.playing && clip) { $('clip').value = -1; pickClip(); } if (KF.playing && KF.t >= KF.len) KF.t = 0; kfUI(); };
+$('kfPrev').onclick = () => { const k = [...KF.keys].reverse().find(k => k.t < KF.t - 1e-6); if (k) { KF.sel = KF.keys.indexOf(k); kfSeek(k.t); } };
+$('kfNext').onclick = () => { const k = KF.keys.find(k => k.t > KF.t + 1e-6); if (k) { KF.sel = KF.keys.indexOf(k); kfSeek(k.t); } };
+$('kfLoop').onclick = () => { KF.loop = !KF.loop; kfUI(); };
+$('kfEase').onclick = () => { KF.ease = !KF.ease; kfShow(); kfUI(); };
+$('kfLen').oninput = () => { KF.len = +$('kfLen').value; KF.keys = KF.keys.filter(k => k.t <= KF.len + 1e-6); KF.t = Math.min(KF.t, KF.len); kfDraw(); kfUI(); };
+$('kfClear').onclick = () => { KF.keys = []; KF.sel = -1; kfDraw(); kfUI(); };
+$('kfSave').onclick = () => { if (!RGM || !KF.keys.length) { $('kfInfo').textContent = 'Add keys first.'; return; }
+  const name = ($('kfName').value || '').trim() || 'My clip ' + (kfStore().length + 1); KF.name = name; $('kfName').value = name;
+  const K = {name, len: KF.len, loop: KF.loop, ease: KF.ease, box: KF.box || null, keys: KF.keys}, st = kfStore().filter(x => x.name !== name); st.push(K);
+  try { localStorage.setItem('sniper-my-clips', JSON.stringify(st)); } catch (e) {}
+  const c = kfBake(K), i = RGM.clips.findIndex(x => x.label === name); if (i >= 0) RGM.clips[i] = c; else RGM.clips.push(c);
+  kfClipOptions(); kfSrcList(); $('kfInfo').textContent = 'Saved "' + name + '" (' + c.len.toFixed(2) + ' s, ' + KF.keys.length + ' keys). It plays in Animate\'s clip list.'; };
+$('kfPose').onclick = () => { const v = $('kfSrc').value; if (v[0] !== 'p' || !W) { $('kfInfo').textContent = 'Pick a "Pose: …" above, pose the cat, then Save as pose.'; return; }
+  const k = v.slice(1), st = kfPoseStore(); st[k] = kfCopy(W.pose); PZ_DEF[k] = st[k];
+  try { localStorage.setItem('sniper-my-poses', JSON.stringify(st)); } catch (e) {}
+  $('kfInfo').textContent = 'Saved over the "' + PZ_POSES.find(p => p.k === k).label + '" pose. Animate\'s Next pose uses it.'; };
+$('kfExport').onclick = () => { if (!RGM) return; const K = {name: KF.name || 'clip', len: KF.len, loop: KF.loop, ease: KF.ease, keys: KF.keys};
+  const txt = JSON.stringify({format: 'sniper-keyframes', version: 1, ...K, baked: KF.keys.length ? kfBake(K) : null}), ta = $('rigOut');
+  ta.value = txt; ta.hidden = false; ta.select(); try { navigator.clipboard.writeText(txt); } catch (e) {} $('kfInfo').textContent = 'Keys and baked clip copied (also in the box under Edit rig).'; };
+['pX', 'pY', 'pZ'].forEach(id => $(id).addEventListener('input', () => { if (KF.auto) kfKey(); }));
+['pReset', 'pResetAll', 'pSwipe', 'pStride'].forEach(id => $(id).addEventListener('click', () => { if (KF.auto) kfKey(); }));
+window.addEventListener('keydown', e => { if (!weightMode || !W) return; const tag = (e.target && e.target.tagName) || ''; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (e.altKey) kfDel(); else kfKey(); }
+  else if (e.key === ' ') { e.preventDefault(); $('kfPlay').onclick(); } });
+function kfUI() {
+  $('kfPlay').textContent = KF.playing ? 'Pause' : 'Play'; $('kfAuto').classList.toggle('on', KF.auto); $('kfLoop').classList.toggle('on', KF.loop); $('kfEase').classList.toggle('on', KF.ease);
+  $('kfLenV').textContent = '(' + KF.len.toFixed(1) + ' s)'; $('kfDel').disabled = KF.sel < 0;
+  if (!KF.playing) $('kfInfo').textContent = KF.keys.length + ' keys · frame ' + Math.round(KF.t * KF_FPS) + ' (' + KF.t.toFixed(2) + ' s)' + (KF.sel >= 0 ? ' · key ' + (KF.sel + 1) + ' selected' : '') + (KF.from ? ' · from ' + KF.from : '');
+}
+const TL = $('kfTL'), TX = TL.getContext('2d'), TLP = 14;
+const tlX = t => TLP + t / KF.len * (TL.clientWidth - 2 * TLP), tlT = x => (x - TLP) / (TL.clientWidth - 2 * TLP) * KF.len;
+function kfDraw() {
+  if (TL.hidden) return; const w = TL.clientWidth, h = TL.clientHeight, dpr = devicePixelRatio || 1;
+  if (TL.width !== w * dpr) { TL.width = w * dpr; TL.height = h * dpr; } TX.setTransform(dpr, 0, 0, dpr, 0, 0); TX.clearRect(0, 0, w, h);
+  TX.font = '10px Inter,system-ui,sans-serif'; TX.textAlign = 'center';
+  const step = KF.len > 8 ? 30 : KF.len > 3 ? 15 : 5;
+  for (let f = 0; f <= KF.len * KF_FPS + 1e-6; f++) { const x = tlX(f / KF_FPS), big = f % step === 0;
+    if (!big && KF.len > 6) continue; TX.fillStyle = big ? '#6b7078' : '#3d4046'; TX.fillRect(x, 0, 1, big ? 10 : 5); if (big) { TX.fillStyle = '#9a9ea6'; TX.fillText(f, x, 21); } }
+  const aj = W && activeJoint() >= 0 ? W.names[activeJoint()] : null;
+  KF.keys.forEach((k, i) => { const x = tlX(k.t), y = 40, s = i === KF.sel ? 7 : 5.5;
+    TX.fillStyle = i === KF.sel ? '#ffd9b5' : aj && k.pose[aj] ? '#e3893a' : '#b9bcc2';
+    TX.beginPath(); TX.moveTo(x, y - s); TX.lineTo(x + s, y); TX.lineTo(x, y + s); TX.lineTo(x - s, y); TX.closePath(); TX.fill(); });
+  const x = tlX(KF.t); TX.fillStyle = '#e3893a'; TX.fillRect(x - 1, 0, 2, h); TX.fillRect(x - 14, 23, 28, 12); TX.fillStyle = '#1c1d20'; TX.fillText(Math.round(KF.t * KF_FPS), x, 32);
+}
+TL.addEventListener('pointerdown', e => { e.stopPropagation(); const r = TL.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const i = KF.keys.findIndex(k => Math.abs(tlX(k.t) - x) < 8 && Math.abs(y - 40) < 12); KF.playing = false;
+  if (i >= 0) { KF.sel = i; KF.drag = {i, x0: x, moved: false}; } else { KF.sel = -1; KF.drag = {scrub: true}; kfSeek(kfSnap(tlT(x))); }
+  TL.setPointerCapture(e.pointerId); kfDraw(); kfUI(); });
+TL.addEventListener('pointermove', e => { const d = KF.drag; if (!d) return; const x = e.clientX - TL.getBoundingClientRect().left;
+  if (d.scrub) { kfSeek(kfSnap(tlT(x))); return; }
+  if (Math.abs(x - d.x0) > 3) d.moved = true; if (!d.moved) return;
+  const t = kfSnap(tlT(x)), k = KF.keys[d.i]; if (KF.keys.some((o, j) => j !== d.i && Math.abs(o.t - t) < 1e-6)) return;
+  k.t = t; KF.keys.sort((a, b) => a.t - b.t); d.i = KF.sel = KF.keys.indexOf(k); KF.t = t; kfShow(); kfDraw(); kfUI(); });
+TL.addEventListener('pointerup', () => { const d = KF.drag; KF.drag = null; if (d && d.i !== undefined && !d.moved) kfSeek(KF.keys[d.i].t); });
+new ResizeObserver(() => kfDraw()).observe(TL);
+setInterval(() => { if (weightMode && !KF.playing && !KF.drag) kfDraw(); }, 400);   // the active joint's keys light up
+kfSrcList(); kfUI();
+window.sniperKF = {KF, sample: kfSample, bake: kfBake, fromClip: kfFromClip, key: kfKey};
 setView('free'); pickModel();
 }
 </script>
