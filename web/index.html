@@ -1652,6 +1652,9 @@ $('bCopy').onclick = () => {
 // ---- Weights tab (view only): colour the rig's mesh by the skin weights of the selected joints
 let W = null;
 window.sniperW = () => W;   // for tests
+window.sniperCam = () => ({persp, ctl, setView});
+// test hook: retune the auto weights, e.g. sniperRigTune({band: {limb: .08}, t0: .45, scap: .6})
+window.sniperRigTune = o => { Object.assign(RG_BAND, o.band || {}); if (o.t0 != null) { RG_LIMB_T0 = o.t0; rigDist(null); } if (o.scap != null) RG_SCAP = o.scap; if (o.smooth != null) RG_SMOOTH = o.smooth; if (o.mid != null) RG_MID = o.mid; if (o.ramp != null) RG_HEADRAMP = o.ramp; rigAuto(); rigUpload(); };
 const W_GROUPS = [['Spine and neck', /^(Root|Hips|Spine_\d|Neck_\d)$/], ['Head and face', /^(Head|Jaw|Nose|Brow|Ear|Eye|Lid|Lip|UpperLip|WhiskerPad)/],
   ['Tail', /^Tail_/], ['Front leg L', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_L$/], ['Front leg R', /^(Scapula|Humerus|Forearm|Carpus|Paw_F)_R$/],
   ['Hind leg L', /^(Femur|Tibia|Tarsus|Paw_H)_L$/], ['Hind leg R', /^(Femur|Tibia|Tarsus|Paw_H)_R$/]];
@@ -1913,18 +1916,20 @@ window.sniperRigState = r => applyRigState(r);
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
   RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
 const RG_CHAINS = [['Hips', 'Spine_1', 'Spine_2', 'Spine_3', 'Spine_4', 'Spine_5', 'Spine_6', 'Spine_7', 'Spine_8', 'Spine_9', 'Neck_1', 'Neck_2', 'Neck_3'], Array.from({length: 14}, (_, k) => 'Tail_' + String(k + 1).padStart(2, '0'))];
-const RG_H = .005, RG_LIMIT = .14, RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3;
+const RG_H = .005, RG_LIMIT = .14; let RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3, RG_MID = .012, RG_HEADRAMP = .05;
+const RG_BAND = {trunk: .06, limb: .11, scap: .07, tail: .045, mid: .045, end: .03};
 // blend band per bone (m): a bone shares a vertex with the nearest bone while it is within this much further away.
 // Wide on the trunk (a cat's back bends along its whole length, so each spine joint should reach 2-3 vertebrae
 // either side), wide at the shoulder and hip (skin slides over the shoulder blade and pelvis, narrow bands pinch),
 // tighter at the elbow, knee, wrist and ankle, which are true hinges.
 function rigBand(n) {
-  if (/^(Hips|Spine_|Neck_)/.test(n)) return .06;
-  if (/^(Humerus|Femur)/.test(n)) return .11;
-  if (/^Scapula/.test(n)) return .07;
-  if (/^Tail_/.test(n)) return .045;
-  if (/^(Forearm|Tibia)/.test(n)) return .045;
-  return .03;   // wrist, ankle, paws, head
+  const B = RG_BAND;
+  if (/^(Hips|Spine_|Neck_)/.test(n)) return B.trunk;
+  if (/^(Humerus|Femur)/.test(n)) return B.limb;
+  if (/^Scapula/.test(n)) return B.scap;
+  if (/^Tail_/.test(n)) return B.tail;
+  if (/^(Forearm|Tibia)/.test(n)) return B.mid;
+  return B.end;   // wrist, ankle, paws, head
 }
 function rigSkin(old, md) {
   const sk = old[0].skeleton, bones = sk.bones, NB = bones.length, names = bones.map(b => b.name);
@@ -2044,13 +2049,19 @@ function rigDist(which) {   // geodesic distance from each bone (or only those i
   }
 }
 function rigAuto() {   // weights from the distances: bones within the band of the nearest share the vertex (smoothstep)
-  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(rigBand);
+  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(rigBand), side = names.map(n => /_L$/.test(n) ? 1 : /_R$/.test(n) ? -1 : 0);
   auto.fill(0);
   for (let i = 0; i < nV; i++) {
     let dmin = Infinity; for (let j = 0; j < NB; j++) if (D[j] && D[j][i] < dmin) dmin = D[j][i];
     const r = i * NB; let s = 0;
     if (!isFinite(dmin)) { auto[r + names.indexOf('Hips')] = 1; continue; }
-    for (let j = 0; j < NB; j++) { if (!D[j]) continue; const x = Math.max(0, Math.min(1, 1 - (D[j][i] - dmin) / band[j])); const w = x * x * (3 - 2 * x); auto[r + j] = w; s += w; }
+    const px = RG.P[i * 3];
+    for (let j = 0; j < NB; j++) { if (!D[j]) continue; const x = Math.max(0, Math.min(1, 1 - (D[j][i] - dmin) / band[j])); let w = x * x * (3 - 2 * x);
+      // a left bone never pulls the right half (and vice versa): wide limb bands reached across the belly and chest, so a
+      // left-thigh lift dragged the right flank too and folded the skin between them. Fade out over RG_MID of the midline.
+      if (side[j]) { const u = Math.max(0, Math.min(1, (side[j] * px + RG_MID) / (2 * RG_MID))); w *= u * u * (3 - 2 * u); }
+      auto[r + j] = w; s += w; }
+    if (!(s > 0)) { auto[r + names.indexOf('Hips')] = 1; continue; }
     for (let j = 0; j < NB; j++) auto[r + j] /= s;
     for (let j = 0; j < NB; j++) if (/^Scapula/.test(names[j]) && auto[r + j]) { auto[r + pIdx[j]] += (1 - RG_SCAP) * auto[r + j]; auto[r + j] *= RG_SCAP; }
   }
@@ -2079,7 +2090,11 @@ function rigUpload() {   // the 4 strongest bones per vertex, normalised, onto e
   for (let i = 0; i < nV; i++) { let w = rigW(i); top.length = 0;
     if (face) { w = w.slice(); for (let j = 0; j < NB; j++) if (face[j] && w[j]) { w[hd] += w[j]; w[j] = 0; }
       // rigid head: everything in front of that plane is Head only
-      if ((RG.P[i * 3] - hp.x) * hn.x + (RG.P[i * 3 + 1] - hp.y) * hn.y + (RG.P[i * 3 + 2] - hp.z) * hn.z > 0) { w.fill(0); w[hd] = 1; } }
+      // ramped over RG_HEADRAMP behind the plane: a hard cut creased the neck into a spike when the head turned
+      const d = (RG.P[i * 3] - hp.x) * hn.x + (RG.P[i * 3 + 1] - hp.y) * hn.y + (RG.P[i * 3 + 2] - hp.z) * hn.z;
+      if (d > 0) { w.fill(0); w[hd] = 1; }
+      else if (d > -RG_HEADRAMP) { let u = 1 + d / RG_HEADRAMP; u = u * u * (3 - 2 * u); let s = 0; for (let j = 0; j < NB; j++) s += w[j];
+        for (let j = 0; j < NB; j++) w[j] *= (1 - u) / (s || 1); w[hd] += u; } }
     for (let j = 0; j < NB; j++) if (w[j] > 1e-5) top.push(j);
     top.sort((a, b) => w[b] - w[a]); top.length = Math.min(4, top.length); let s = 0; for (const j of top) s += w[j];
     top.forEach((j, k) => { I[i * 4 + k] = j; Wt[i * 4 + k] = w[j] / (s || 1); }); }
