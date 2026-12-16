@@ -1914,7 +1914,7 @@ let RG = null, PENDR = null, CLIP_JOINTS = null;
 window.sniperRig = () => RG; window.sniperRGM = () => RGM;   // for tests
 window.sniperRigState = r => applyRigState(r);
 const RG_SEEDLESS = /^(Root|Brow|Eye|Lid|LipCorner|UpperLip|WhiskerPad|Jaw|Nose|Ear)/,   // head locked: the face bones get no weight (expressions come later)
-  RG_TIP = {Hips: 'Spine_1', Spine_9: 'Neck_1', Head: 'Nose'};
+  RG_TIP = {Hips: 'Tail_01', Spine_9: 'Neck_1', Head: 'Nose'};
 const RG_CHAINS = [['Hips', 'Spine_1', 'Spine_2', 'Spine_3', 'Spine_4', 'Spine_5', 'Spine_6', 'Spine_7', 'Spine_8', 'Spine_9', 'Neck_1', 'Neck_2', 'Neck_3'], Array.from({length: 14}, (_, k) => 'Tail_' + String(k + 1).padStart(2, '0'))];
 const RG_H = .005, RG_LIMIT = .14; let RG_LIMB_T0 = .3, RG_SCAP = .5, RG_SMOOTH = 3, RG_MID = .012, RG_HEADRAMP = .05;
 const RG_BAND = {trunk: .06, limb: .11, scap: .07, tail: .045, mid: .045, end: .03};
@@ -1971,7 +1971,7 @@ function rigSkin(old, md) {
   sk.boneInverses = bones.map(() => new THREE.Matrix4()); rigInverses();
   sm.bind(sk, new THREE.Matrix4());
   // the distances for the rig file's own joints are cached per mesh build (about 2 s to compute)
-  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT + '-' + RG_LIMB_T0 + '-headlock'; let cd = null;
+  const ck = 'sniper-rig-dist-' + RG.build + '-' + RG_H + '-' + RG_LIMIT + '-' + RG_LIMB_T0 + '-headlock-pelvis'; let cd = null;
   try { cd = JSON.parse(localStorage.getItem(ck) || 'null'); } catch (e) {}
   if (cd && cd.length === NB && cd.every(a => !a || a.length === nV)) RG.D = cd.map(a => a && Float32Array.from(a, x => x === null ? Infinity : x));
   else { rigDist(null); try { localStorage.setItem(ck, JSON.stringify(RG.D.map(a => a && Array.from(a, x => isFinite(x) ? +x.toFixed(5) : null)))); } catch (e) {} }
@@ -2049,7 +2049,8 @@ function rigDist(which) {   // geodesic distance from each bone (or only those i
   }
 }
 function rigAuto() {   // weights from the distances: bones within the band of the nearest share the vertex (smoothstep)
-  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(rigBand), side = names.map(n => /_L$/.test(n) ? 1 : /_R$/.test(n) ? -1 : 0);
+  const {NB, nV, D, auto, names, pIdx} = RG, band = names.map(rigBand), side = names.map(n => /_L$/.test(n) ? 1 : /_R$/.test(n) ? -1 : 0),
+    tail = names.map(n => /^Tail_/.test(n)), t1 = names.indexOf('Tail_01'), t1z = t1 >= 0 ? RG.JP[t1].z : -Infinity;
   auto.fill(0);
   for (let i = 0; i < nV; i++) {
     let dmin = Infinity; for (let j = 0; j < NB; j++) if (D[j] && D[j][i] < dmin) dmin = D[j][i];
@@ -2060,6 +2061,9 @@ function rigAuto() {   // weights from the distances: bones within the band of t
       // a left bone never pulls the right half (and vice versa): wide limb bands reached across the belly and chest, so a
       // left-thigh lift dragged the right flank too and folded the skin between them. Fade out over RG_MID of the midline.
       if (side[j]) { const u = Math.max(0, Math.min(1, (side[j] * px + RG_MID) / (2 * RG_MID))); w *= u * u * (3 - 2 * u); }
+      // the tail starts behind the pelvis: tail bones fade in across the Tail_01 joint, else the rump rode on the
+      // tail and creased into a corner when the tail dropped
+      if (tail[j]) { const u = Math.max(0, Math.min(1, (t1z + RG_MID - RG.P[i * 3 + 2]) / (2 * RG_MID))); w *= u * u * (3 - 2 * u); }
       auto[r + j] = w; s += w; }
     if (!(s > 0)) { auto[r + names.indexOf('Hips')] = 1; continue; }
     for (let j = 0; j < NB; j++) auto[r + j] /= s;
