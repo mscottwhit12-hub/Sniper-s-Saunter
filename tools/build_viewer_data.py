@@ -8,7 +8,7 @@ contract "version" (bones) changes; the mesh reloads when "glb_hash" (mesh, weig
 import base64, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 rig = sys.argv[1] if len(sys.argv) > 1 else "/mnt/project-files/sniper-rig/latest"
-out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "web")
+out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "archive", "viewer")
 os.makedirs(out, exist_ok=True)
 con = json.load(open(os.path.join(rig, "skeleton_contract.json")))
 ver, gh = con.get("version"), con.get("glb_hash")

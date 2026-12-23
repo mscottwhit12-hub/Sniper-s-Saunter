@@ -1,7 +1,7 @@
 """Bakes the skeleton-2 ring stand-in cat and the reference images for the viewer (web/cat.json, web/refs/)."""
 import os, sys, json, numpy as np
 os.environ["SNIPER_CAT"] = "skel2"; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
+WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "archive", "viewer")
 import sniperlib as sl
 from PIL import Image
 sk, names, idx, parent, pos, tip = sl.load_skeleton(); sl.PARENT_CACHE = parent

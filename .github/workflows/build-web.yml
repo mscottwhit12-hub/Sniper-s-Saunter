@@ -1,4 +1,4 @@
-name: Build Web (Sniper Viewer)
+name: Build Web (Sniper on the island)
 
 on:
   push:
@@ -21,12 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the viewer files
+      - name: Check the game files
         run: |
-          for f in index.html clips.json rig.json mesh.json cat.json vendor/three.min.js vendor/OrbitControls.js vendor/GLTFLoader.js; do
+          test -s web/index.html || { echo "missing web/index.html"; exit 1; }
+          for f in $(grep -o 'src="[^"]*"' web/index.html | cut -d'"' -f2); do
             test -s "web/$f" || { echo "missing web/$f"; exit 1; }
           done
-          for f in clips.json rig.json mesh.json cat.json; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "web/$f"; done
 
       - name: Zip build
         run: |
@@ -39,7 +39,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Sniper web build ${{ github.run_number }}
-          body: "Sniper Viewer and mesh editor from ${{ github.sha }}. Unzip and serve index.html."
+          body: "Sniper on the island from ${{ github.sha }}. Unzip and serve index.html."
           files: game.zip
           make_latest: "true"
 
