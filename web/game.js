@@ -21,8 +21,9 @@ const drive = makeDrive(THREE, SniperCat, window.MODEL, floor), cat = drive.cat,
 const home = () => { drive.place(-85, 210, 1.15, 20); C.yaw = cat.head; C.pitch = .27; C.snap = true; };
 
 /* ---------- input ---------- */
-const keys = {}, stick = { x: 0, y: 0 }, C = { yaw: 0, pitch: .27, dist: 135, now: 135, hand: 0, lift: 0, t: new THREE.Vector3(), snap: true }, on = { keys: true, blue: false, cap: false };
-try { on.cap = localStorage.getItem('island-cap30') === '1'; } catch (e) {}
+const keys = {}, stick = { x: 0, y: 0 }, C = { yaw: 0, pitch: .27, dist: 135, now: 135, hand: 0, lift: 0, t: new THREE.Vector3(), snap: true }, on = { keys: true, blue: false, cap: false, blur: false };
+const SAVED = { cap: 'island-cap30', blur: 'island-blur' };
+for (const k in SAVED) try { on[k] = localStorage.getItem(SAVED[k]) === '1'; } catch (e) {}
 const ACTS = [['sit', 'Sit'], ['loaf', 'Lie down'], ['stretch', 'Stretch'], ['groom', 'Groom'], ['swipe', 'Paw swipe'], ['pounce', 'Pounce'], ['roll', 'Belly roll'], ['sleep', 'Curl up'], ['meow', 'Meow']];
 $('#acts').innerHTML = ACTS.map(([k, t], i) => `<button type="button" data-a="${k}" aria-pressed="false"><kbd>${i + 1}</kbd>${t}</button>`).join('');
 let idle = 0;
@@ -31,9 +32,19 @@ $('#acts').onclick = e => { const b = e.target.closest('[data-a]'); if (b) { act
 const apply = () => {
   isle.uBlue.value = +on.blue; isle.uAmb.value.setRGB(...(on.blue ? [.88, 1, 1.12] : [1, 1, 1])); isle.uRefl.value.setRGB(...(on.blue ? [.16, .40, .68] : [.33, .42, .62])); scene.fog.color.setRGB(...(on.blue ? [.24, .46, .68] : [.42, .40, .52]));
   $('#keys').hidden = !on.keys; $('#keys').style.display = on.keys ? '' : 'none'; for (const k in on) $(`[data-t=${k}]`).setAttribute('aria-pressed', on[k]); };
-$('#togs').onclick = e => { const t = e.target.dataset.t; if (!t) return; if (t === 'back') home(); else { on[t] = !on[t]; apply(); if (t === 'cap') try { localStorage.setItem('island-cap30', on.cap ? '1' : '0'); } catch (e) {} } canvas.focus(); };
+// Video settings menu: Tab (or its button) opens and closes it. The island keeps running behind it.
+const menu = $('#menu'), menuBtn = $('[data-t=menu]');
+const showMenu = open => { menu.hidden = !open; menuBtn.setAttribute('aria-expanded', open); for (const k in keys) delete keys[k]; if (open) menu.querySelector('button').focus(); else canvas.focus(); };
+$('#togs').onclick = menu.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; const t = b.dataset.t;
+  if (t === 'menu' || t === 'close') return showMenu(t === 'menu' && menu.hidden);
+  if (t === 'back') home(); else { on[t] = !on[t]; apply(); if (SAVED[t]) try { localStorage.setItem(SAVED[t], on[t] ? '1' : '0'); } catch (e) {} }
+  if (menu.hidden) canvas.focus(); };
 const USED = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const btn = document.activeElement && document.activeElement.tagName === 'BUTTON';
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Tab' || e.code === 'Escape' && !menu.hidden) { e.preventDefault(); if (!e.repeat) showMenu(menu.hidden); return; }
+  if (!menu.hidden) { // the cat holds still; arrows move between the settings
+    const d = e.code === 'ArrowDown' ? 1 : e.code === 'ArrowUp' ? -1 : 0; if (d) { e.preventDefault(); const b = [...menu.querySelectorAll('button')]; b[(b.indexOf(document.activeElement) + d + b.length) % b.length].focus(); } return; }
+  const btn = document.activeElement && document.activeElement.tagName === 'BUTTON';
   if (USED.includes(e.code)) { keys[e.code] = true; e.preventDefault(); } else if (e.code === 'Space' && !btn) { e.preventDefault(); if (!e.repeat) hop(); } else if (/^Digit[1-9]$/.test(e.code) && !e.repeat) act(ACTS[e.code[5] - 1][0]); });
 addEventListener('keyup', e => { delete keys[e.code]; }); addEventListener('blur', () => { for (const k in keys) delete keys[k]; });
 const pts = new Map(); let pinch = 0; const zoom = k => { C.dist = clamp(C.dist * k, 55, 420); };
@@ -67,7 +78,11 @@ const follow = dt => {
   cam.position.copy(C.t).addScaledVector(dir, C.now).multiplyScalar(.01); cam.lookAt(T.copy(C.t).multiplyScalar(.01)); cam.updateMatrixWorld();
 };
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches; isle.uAmp.value = +!still;
-const draw = () => { isle.uT.value = still ? 0 : cat.time; look.update(cam); grade.render(scene, cam); };
+const was = new THREE.Vector3(), is = new THREE.Vector3(), mid = new THREE.Vector3(), moved = new THREE.Vector3(); let fresh = true;
+const draw = () => { isle.uT.value = still ? 0 : cat.time; look.update(cam);
+  // Motion blur needs to know how far Sniper moved, or he would smear while the camera follows him.
+  is.copy(cat.pos).multiplyScalar(.01); mid.set(is.x, (cat.P[0].y + cat.P[cat.I.Spine_6].y) * .005, is.z); moved.subVectors(is, was); if (fresh || moved.length() > .5) moved.set(0, 0, 0); was.copy(is); fresh = false;
+  grade.render(scene, cam, on.blur ? { mid, moved, floor: is.y + .008 } : null); };
 const size = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }; addEventListener('resize', size);
 
 let last = 0, due = 0, count = 0, since = 0, slow = 0;

@@ -23,6 +23,14 @@ button:hover{background:#e6dfc6}
 button[aria-pressed=true]{background:#4f6b34;color:#fff}
 button:focus-visible{outline:3px solid #7a4a30;outline-offset:1px}
 kbd{font:inherit;font-weight:800;margin-right:5px}
+[hidden]{display:none!important}
+#menu{position:fixed;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;gap:6px;width:min(300px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:14px;background:#fff8eff5;border-radius:12px;box-shadow:0 8px 30px #0005}
+#menu h2{margin:0 0 4px;font-size:22px;font-weight:800}
+#menu button{flex:none;display:flex;justify-content:space-between;align-items:center;background:#f0e9d6}
+#menu button[aria-pressed]::after{content:"Off";font-weight:800}
+#menu button[aria-pressed=true]{background:#4f6b34}
+#menu button[aria-pressed=true]::after{content:"On"}
+.hint{font-weight:800;opacity:.6}
 #pad{display:none;position:fixed;left:22px;bottom:128px;width:124px;height:124px;border-radius:50%;background:#fff8ef88;touch-action:none}
 #nub{position:absolute;left:37px;top:37px;width:50px;height:50px;border-radius:50%;background:#4f6b34;pointer-events:none}
 #hop{display:none;position:fixed;right:24px;bottom:146px;width:84px;height:84px;border-radius:50%;background:#4f6b34;color:#fff;font-weight:800;font-size:18px;touch-action:none}
@@ -32,9 +40,10 @@ kbd{font:inherit;font-weight:800;margin-right:5px}
 </style></head><body>
 <canvas id="c" tabindex="0" aria-label="3D island with Sniper the cat. Move with W A S D or the arrow keys, drag to look around."></canvas>
 <header><h1>Sniper on the island</h1><p id="msg">Building the island…</p>
-<dl id="keys"><dt>W A S D</dt><dd>walk</dd><dt>Shift</dt><dd>run</dd><dt>C</dt><dd>sneak</dd><dt>Space</dt><dd>jump, up or down too</dd><dt>Drag, scroll</dt><dd>look, zoom</dd></dl><p id="fps">&nbsp;</p></header>
+<dl id="keys"><dt>W A S D</dt><dd>walk</dd><dt>Shift</dt><dd>run</dd><dt>C</dt><dd>sneak</dd><dt>Space</dt><dd>jump, up or down too</dd><dt>Drag, scroll</dt><dd>look, zoom</dd><dt>Tab</dt><dd>video settings</dd></dl><p id="fps">&nbsp;</p></header>
 <div id="pad" aria-hidden="true"><div id="nub"></div></div><button id="hop" type="button">Jump</button>
-<nav><div id="acts"></div><div id="togs"><button type="button" data-t="keys" aria-pressed="true">Controls</button><button type="button" data-t="blue" aria-pressed="false">Blue sky</button><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="back">Back to start</button></div></nav>
+<div id="menu" role="dialog" aria-labelledby="menuh" hidden><h2 id="menuh">Video settings</h2><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="blur" aria-pressed="false">Motion blur</button><button type="button" data-t="blue" aria-pressed="false">Blue sky</button><button type="button" data-t="close">Close <span class="hint">Tab</span></button></div>
+<nav><div id="acts" hidden></div><div id="togs"><button type="button" data-t="keys" aria-pressed="true">Controls</button><button type="button" data-t="menu" aria-expanded="false">Video settings</button><button type="button" data-t="back">Back to start</button></div></nav>
 <script src="vendor/three.min.js"></script>
 <script src="tree.js"></script><script src="island2.js"></script><script src="island-bake.js"></script><script src="grade.js"></script>
 <script src="tex.js"></script><script src="model.js"></script><script src="cat.js"></script>
