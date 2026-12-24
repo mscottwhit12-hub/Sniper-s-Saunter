@@ -2,48 +2,65 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sniper on the island</title>
 <meta name="claude:search" content="Playable 3D cat game prototype. Walk a low-poly orange and white cat named Sniper around a small floating meadow island with a third-person follow camera: walk, run, sneak, jump onto rocks and the bench, sit, stretch, groom or nap. Keyboard, mouse and touch controls. Combines the rigged cat with the floating meadow island.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;800&display=swap">
+<link rel="stylesheet" href="font.css">
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:linear-gradient(#8fb4d6,#c9d3df 42%,#f1dccd 78%,#ead3c2);color:#2b2a22;font:16px/1.4 "Alegreya Sans",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+body{margin:0;background:linear-gradient(#8fb4d6,#c9d3df 42%,#f1dccd 78%,#ead3c2);color:#2b2a22;font:16px/1.4 Fredoka,ui-rounded,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:0}
 canvas:active{cursor:grabbing}
-header,nav div{background:#fff8efe8;border-radius:10px}
-header{position:fixed;left:12px;top:12px;padding:8px 14px 9px;max-width:min(330px,calc(100vw - 24px));pointer-events:none}
-h1{margin:0;font-size:28px;line-height:1.05;font-weight:800}
-p{margin:4px 0 0}
-#keys{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0 0}
-#keys dt{font-weight:800}#keys dd{margin:0}
-nav{position:fixed;left:12px;right:12px;bottom:14px;display:flex;flex-wrap:wrap;gap:8px 14px;justify-content:center;pointer-events:none}
-nav div{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;padding:4px;pointer-events:auto}
 button{font:inherit;font-weight:500;color:inherit;min-height:44px;padding:0 12px;border:0;border-radius:7px;background:none;cursor:pointer}
-button:hover{background:#e6dfc6}
-button[aria-pressed=true]{background:#4f6b34;color:#fff}
 button:focus-visible{outline:3px solid #7a4a30;outline-offset:1px}
-kbd{font:inherit;font-weight:800;margin-right:5px}
 [hidden]{display:none!important}
-#menu{position:fixed;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;gap:6px;width:min(300px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:14px;background:#fff8eff5;border-radius:12px;box-shadow:0 8px 30px #0005}
-#menu h2{margin:0 0 4px;font-size:22px;font-weight:800}
-#menu button{flex:none;display:flex;justify-content:space-between;align-items:center;background:#f0e9d6}
-#menu button[aria-pressed]::after{content:"Off";font-weight:800}
-#menu button[aria-pressed=true]{background:#4f6b34}
-#menu button[aria-pressed=true]::after{content:"On"}
-.hint{font-weight:800;opacity:.6}
+#hud{position:fixed;left:12px;top:12px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:calc(100vw - 24px)}
+#hud>*{margin:0;background:#fff8efcc;border-radius:8px}
+#hint{min-height:32px;font-size:15px}
+#msg,#fps{padding:4px 12px;font-size:15px;pointer-events:none}
+#menu{position:fixed;z-index:2;inset:0;display:flex;background:#14201066;overflow:auto;padding:24px 20px;color:#fff8ef;text-shadow:0 2px 6px #000a}
+#panel{display:flex;flex-direction:column;align-items:center;gap:28px;width:min(760px,100%);margin:auto}
+#panel h2{margin:0;font-size:52px;font-weight:700;letter-spacing:.04em;line-height:1.1}
+.page,.tab{display:flex;flex-direction:column;align-items:center;gap:18px;width:100%}
+.page{gap:28px}
+#main{max-width:380px;gap:20px}
+#main button{width:100%;min-height:64px;justify-content:center;font-size:24px}
+#main .hint{display:none}
+#tabs{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:min(440px,100%)}
+#general{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px 24px}
+#controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));align-items:start;gap:24px}
+#controls section{padding:18px 22px;border-radius:18px;background:#14201059}
+#panel button{flex:none;display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:56px;padding:0 22px;font-size:19px;border:2px solid #fff8ef55;border-radius:18px;background:#14201059;text-shadow:inherit}
+#panel button:hover{background:#4f6b3499}
+#panel #tabs button{justify-content:center}
+#panel #tabs button[aria-selected=true],#panel button[aria-pressed=true]{background:#4f6b34d9}
+#panel button:focus{outline:3px solid #ffd58a;outline-offset:3px}
+#panel button[aria-pressed]::after{content:"Off";font-weight:700;opacity:.7}
+#panel button[aria-pressed=true]::after{content:"On";opacity:1}
+#panel button[data-t=main]{justify-content:center;min-width:200px}
+h3{margin:0 0 12px;font-size:22px}
+#note{margin:0;min-height:1.4em;font-size:17px;text-align:center}
+dl{font-size:17px;display:grid;grid-template-columns:auto 1fr;gap:9px 22px;margin:0}
+dt{font-weight:700;color:#ffd58a}dd{margin:0}
+.hint{font-weight:700;opacity:.6}
 #pad{display:none;position:fixed;left:22px;bottom:128px;width:124px;height:124px;border-radius:50%;background:#fff8ef88;touch-action:none}
 #nub{position:absolute;left:37px;top:37px;width:50px;height:50px;border-radius:50%;background:#4f6b34;pointer-events:none}
-#hop{display:none;position:fixed;right:24px;bottom:146px;width:84px;height:84px;border-radius:50%;background:#4f6b34;color:#fff;font-weight:800;font-size:18px;touch-action:none}
-@media(pointer:coarse){#pad,#hop{display:block}#keys,kbd{display:none}}
-@media(max-width:700px){h1{font-size:23px}nav{gap:6px}nav div{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;max-width:100%}button{flex:none}}
-@media(max-height:560px){#keys{display:none}}
+#hop{display:none;position:fixed;right:24px;bottom:146px;width:84px;height:84px;border-radius:50%;background:#4f6b34;color:#fff;font-weight:700;font-size:18px;touch-action:none}
+@media(pointer:coarse){#pad,#hop{display:block}}
 </style></head><body>
 <canvas id="c" tabindex="0" aria-label="3D island with Sniper the cat. Move with W A S D or the arrow keys, drag to look around."></canvas>
-<header><h1>Sniper on the island</h1><p id="msg">Building the island…</p>
-<dl id="keys"><dt>W A S D</dt><dd>walk</dd><dt>Shift</dt><dd>run</dd><dt>C</dt><dd>sneak</dd><dt>Space</dt><dd>jump, up or down too</dd><dt>Drag, scroll</dt><dd>look, zoom</dd><dt>Tab</dt><dd>video settings</dd></dl><p id="fps">&nbsp;</p></header>
+<div id="hud"><button id="hint" type="button" aria-haspopup="dialog" aria-expanded="false">Tab for options</button><p id="msg" role="status">Building the island…</p><p id="fps" hidden></p></div>
 <div id="pad" aria-hidden="true"><div id="nub"></div></div><button id="hop" type="button">Jump</button>
-<div id="menu" role="dialog" aria-labelledby="menuh" hidden><h2 id="menuh">Video settings</h2><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="blur" aria-pressed="false">Motion blur</button><button type="button" data-t="blue" aria-pressed="false">Blue sky</button><button type="button" data-t="close">Close <span class="hint">Tab</span></button></div>
-<nav><div id="acts" hidden></div><div id="togs"><button type="button" data-t="keys" aria-pressed="true">Controls</button><button type="button" data-t="menu" aria-expanded="false">Video settings</button><button type="button" data-t="back">Back to start</button></div></nav>
+<div id="menu" role="dialog" aria-modal="true" aria-labelledby="menuh" hidden><div id="panel">
+<h2 id="menuh">Paused</h2>
+<div class="page" id="main"><button type="button" data-t="resume">Resume <span class="hint">Tab</span></button><button type="button" data-t="settings">Settings</button><button type="button" data-t="save">Save</button><button type="button" data-t="load">Load</button><p id="note" role="status"></p></div>
+<div class="page" id="settings" hidden>
+<div id="tabs" role="tablist"><button type="button" role="tab" data-t="general" aria-selected="true">General</button><button type="button" role="tab" data-t="controls" aria-selected="false">Controls</button></div>
+<div class="tab" id="general" role="tabpanel"><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="blur" aria-pressed="false">Motion blur</button><button type="button" data-t="blue" aria-pressed="false">Blue sky</button><button type="button" data-t="showfps" aria-pressed="false">Show frame rate</button><button type="button" data-t="invert" aria-pressed="false">Invert look up/down</button><button type="button" data-t="look">Look speed <b id="speed">Normal</b></button><button type="button" data-t="home">Back to start</button></div>
+<div class="tab" id="controls" role="tabpanel" hidden>
+<section><h3>Controller</h3><dl><dt>Left stick</dt><dd>walk, push fully to run</dd><dt>Right stick</dt><dd>look</dd><dt>A</dt><dd>jump</dd><dt>B</dt><dd>pounce</dd><dt>X</dt><dd>paw swipe</dd><dt>Y</dt><dd>sit</dd><dt>RT</dt><dd>run</dd><dt>LT</dt><dd>sneak</dd><dt>RB</dt><dd>stretch</dd><dt>LB</dt><dd>belly roll</dd><dt>L3</dt><dd>lie down</dd><dt>D-pad ◀ ▶</dt><dd>groom, meow</dd><dt>D-pad ▲ ▼</dt><dd>zoom</dd><dt>Back</dt><dd>curl up</dd><dt>Start</dt><dd>pause</dd></dl>
+</section><section><h3>Keyboard and mouse</h3><dl><dt>W A S D</dt><dd>walk</dd><dt>Shift</dt><dd>run</dd><dt>C</dt><dd>sneak</dd><dt>Space</dt><dd>jump</dd><dt>Drag, scroll</dt><dd>look, zoom</dd><dt>1 to 9</dt><dd>sit, lie down, stretch, groom, swipe, pounce, roll, curl up, meow</dd><dt>Tab</dt><dd>pause</dd></dl></section></div>
+<button type="button" data-t="main">Back <span class="hint">Esc</span></button></div>
+</div></div>
 <script src="vendor/three.min.js"></script>
 <script src="tree.js"></script><script src="island2.js"></script><script src="island-bake.js"></script><script src="grade.js"></script>
 <script src="tex.js"></script><script src="model.js"></script><script src="cat.js"></script>
