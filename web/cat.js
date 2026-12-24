@@ -15,7 +15,8 @@ const REST = {
   hx: 0, hy: 0, cy: 0, hz: 0, flex: 0, side: 0, twist: 0, roll: 0, yaw: 0, pit: 0,        // trunk: shift, hip/chest height, curvature
   nk: 0, hd: 0, hyaw: 0, hroll: 0, hb: 0, gx: 0, gy: 0,                                   // neck, head (degrees, + = up / right), gaze
   tb: -28, tc: 62, ty: 0, ts: 0, stiff: 1,                                                // tail: base pitch, curl, sideways
-  pp: 0, haunch: 0, shL: 0, shR: 0, tw: 0, ear: 0, earY: 0, lid: 0, jy: 0, scap: 0, breath: 1,
+  pp: 0, haunch: 0, shL: 0, shR: 0, tw: 0, cu: 0, tl: 0, tk: 0, ear: 0, earY: 0, lid: 0, jy: 0, scap: 0, breath: 1,
+  fG: 0, fC: 0, fL: 0, fJ: 0, fK: 0,                                                             // shape fixes (model.fix) for grooming, leg washing, lying down, leap crouch, landing
   splay: 0, browUp: 0, browDown: 0, wide: 0, squint: 0, wrinkle: 0, snarl: 0, smile: 0, frown: 0, spread: 0, tongue: 0          // face: ears out to the side (degrees), then one number 0..1 per muscle group
 };
 const MUSCLES = ['browUp', 'browDown', 'wide', 'squint', 'wrinkle', 'snarl', 'smile', 'frown', 'spread', 'tongue'], FACE_KEYS = ['ear', 'earY', 'splay', 'lid', 'jy', ...MUSCLES];
@@ -213,38 +214,61 @@ class Cat {
     for (const l of LEGS) if (this.foot[l].gy === undefined) this.foot[l].gy = 0;
   }
 
-  /* ---------- jump: crouch, hind-leg drive, ballistic flight, fore paws first, hind paws ~60 ms later ---------- */
+  /* ---------- jump: gather, hind-leg drive, ballistic flight, fore paws first, hind paws land in behind them ----------
+     The poses follow the user's leap picture (animation/leap/goal_leap.png). Short hops use the same poses, turned down. */
   jump(dist, toY) {
-    if (this.air) return; const y0 = this.ground(this.pos.x, this.pos.z), dy = toY - y0, apex = Math.max(dy, 0) + 9 + dist * .07, G = 981, vy = Math.sqrt(2 * G * apex), tf = vy / G + Math.sqrt(2 * Math.max(apex - dy, 1) / G);
-    this.act = null; this.air = { t: 0, ph: 'crouch', cr: this.speed > 60 ? .16 : .42, dist, y0, dy, vy, tf, from: this.pos.clone(), v0: this.speed, dir: this.fwd(), feet: {} };
-    for (const l of LEGS) this.foot[l].mode = 'air', this.air.feet[l] = { lock: this.foot[l].pos.clone(), on: 1, k: 0 };
+    if (this.air) return; const y0 = this.ground(this.pos.x, this.pos.z), dy = toY - y0, big = clamp((dist - 80) / 100, 0, 1), G = 981, v0 = this.speed, run = v0 > 30, cr = run ? .2 : lerp(.42, .52, big), push = lerp(.1, .085, big);
+    const apex = Math.max(dy, 0) + 9 + dist * .07 + Math.max(0, dist - 100) * .22, D = lerp(7, 12, big), xc = run ? v0 * cr * .9 : v0 * cr / 3 - 2.5;
+    let vy = Math.sqrt(2 * G * apex), y1 = 0, tf = 0, vx = 0, x1 = 0; for (let k = 0; k < 8; k++) { y1 = .5 * vy * push; vy = Math.sqrt(2 * G * Math.max(apex - y1, 3)); tf = (vy + Math.sqrt(Math.max(vy * vy + 2 * G * (y1 - dy), 0))) / G; const ve = run ? v0 * .8 : 0; vx = (dist - D - ve * push / 2) / (tf + push / 2); x1 = (ve + vx) / 2 * push; }
+    const f = this.fwd(); this.act = null; this.air = { t: 0, ph: 'crouch', cr, push, dist, y0, dy, vy, vx, tf, big, D, xc, x1, y1, run, t1: cr + push, t2: cr + push + tf, end: cr + push + tf + (run ? .34 : lerp(.42, .5, big)), f: 0, from: this.pos.clone(), v0, dir: f, feet: {} };
+    const a = this.air, at = (x, z, y) => v3(a.from.x + f.x * x - f.z * z, y, a.from.z + f.z * x + f.x * z);
+    for (const l of LEGS) { const F = this.foot[l], home = F.home.x - this.cx0, e = a.xc + dist; F.mode = 'air';
+      a.feet[l] = { lock: F.pos.clone(), gather: at(home + (run ? xc + 7 : F.F ? lerp(-2, -9.5, big) : lerp(7, 10.5, big)), F.home.z * (run && !F.F ? 1.5 : .85), F.pos.y), land: at(e + home + (F.F ? lerp(.5, -2.5, big) : lerp(5, 11, big)) + (F.s > 0 ? 1.4 : 0), F.home.z * .85, y0 + dy + F.home.y) }; }
+  }
+  /* smooth curve through [time, value] keys */
+  key(K, t) { const n = K.length; if (t <= K[0][0]) return K[0][1]; if (t >= K[n - 1][0]) return K[n - 1][1]; let i = 0; while (t > K[i + 1][0]) i++; const [t0, a] = K[i], [t1, b] = K[i + 1], h = t1 - t0, u = (t - t0) / h, m = j => { if (j <= 0 || j >= n - 1) return 0; const p = (K[j][1] - K[j - 1][1]) / (K[j][0] - K[j - 1][0]), q = (K[j + 1][1] - K[j][1]) / (K[j + 1][0] - K[j][0]); return p * q <= 0 ? 0 : 2 * p * q / (p + q); }; return (1 + 2 * u) * (1 - u) * (1 - u) * a + u * (1 - u) * (1 - u) * h * m(i) + u * u * (3 - 2 * u) * b + u * u * (u - 1) * h * m(i + 1); }
+  /* where the trunk is at time t of the jump: [distance along the ground, height], cm */
+  airAt(a, t) {
+    const { cr, t1, t2 } = a, ve = a.run ? a.v0 * .8 : 0; if (t < cr) { const s = t / cr; return [a.run ? a.v0 * t * (1 - .1 * s) : a.v0 * cr / 3 * (1 - Math.pow(1 - s, 3)) - 2.5 * ss(s), 0]; }
+    if (t < t1) { const u = t - cr; return [a.xc + ve * u + (a.vx - ve) * u * u / (2 * a.push), .5 * a.vy * u * u / a.push]; }
+    if (t < t2) { const u = t - t1; return [a.xc + a.x1 + a.vx * u, a.y1 + a.vy * u - 490.5 * u * u]; }
+    const k = 3, s = clamp((t - t2) * a.vx / (k * a.D), 0, 1); return [a.xc + a.dist - a.D * Math.pow(1 - s, k), a.dy];
   }
   jumpStep(dt, o) {
-    const a = this.air; a.t += dt; const t = a.t, cr = a.cr, push = .11, t1 = cr + push, t2 = t1 + a.tf, end = t2 + .5, runup = 9 + a.v0 * push * .5;
-    const go = x => { this.pos.x = a.from.x + a.dir.x * x; this.pos.z = a.from.z + a.dir.z * x; }; const f = clamp((t - t1) / a.tf, 0, 1);
-    let x, y;
-    if (t < cr) { const s = ss(t / cr); x = a.v0 ? a.v0 * t * (1 - .2 * t / cr) : -2.5 * s; y = 0; a.xc = x; Object.assign(o, { hy: -9.5 * s, cy: -6.5 * s, flex: 16 * s, nk: 2 + 6 * s, hd: 6 * s, tb: -30, tc: 40, ear: 0, LHf: .75 * s, RHf: .75 * s }); }
-    else if (t < t1) { const s = (t - cr) / push; x = a.xc + runup * s * s; y = .5 * a.vy * push * s * s; Object.assign(o, { hy: -9.5 + 11 * s, cy: -6.5 + 13 * s, flex: 16 - 34 * s, nk: 4, hd: 4, tb: -36, tc: 25, ear: .2 }); a.x1 = a.xc + runup; a.y1 = .5 * a.vy * push; }
-    else if (t < t2) { x = lerp(a.x1, a.x1 + a.dist - runup, f); const tt = f * a.tf, yb = a.vy * tt - 490.5 * tt * tt; y = yb + a.y1 * (1 - f); Object.assign(o, { hy: 1.5 + 2.5 * f, cy: 4 * (1 - f) - 3 * f, flex: lerp(-18, 22, ss(f * 1.15)), nk: -10 - 6 * f, hd: lerp(2, -14, f), tb: lerp(-30, 12, f), tc: lerp(20, 45, f), ear: .25 }); }
-    else { const s = clamp((t - t2) / (end - t2), 0, 1), hit = Math.sin(Math.PI * clamp(s * 1.7, 0, 1)); x = a.x1 + a.dist - runup + 4 * ss(s * 2.2); y = a.dy; Object.assign(o, { hy: 3 * (1 - ss(s * 4)) - 5 * hit, cy: -9 * hit - 1.5 * (1 - s), flex: 20 * (1 - ss(s * 1.4)), nk: -6 + 8 * s, hd: -8 * (1 - s), tb: lerp(14, -28, s), tc: 50, ear: .1 * (1 - s) }); }
-    go(x); o.jy = 0; this.jyNow = y; a.f = f; a.t1 = t1; a.t2 = t2; a.cr0 = cr;
-    if (t >= end) { this.air = null; this.jyNow = 0; for (const l of LEGS) { const F = this.foot[l]; F.mode = 'plant'; F.gy = F.pos.y - F.home.y; F.curl = 0; } this.gh = .5 * (this.foot.LH.gy + this.foot.RH.gy); this.gc = .5 * (this.foot.LF.gy + this.foot.RF.gy); this.speed = a.v0 * .7; }
+    const a = this.air; a.t += dt; const t = a.t, { cr, t1, t2, end } = a, A = lerp(.7, 1, a.big);
+    const [x, y] = this.airAt(a, t);
+    this.pos.x = a.from.x + a.dir.x * x; this.pos.z = a.from.z + a.dir.z * x; o.jy = 0; this.jyNow = y; a.f = clamp((t - t1) / a.tf, 0, 1);
+    /* one clock for the poses: 0 start, 1 deepest crouch, 2 hind paws leave, 3 fore paws touch, 4 settled. Read a little ahead because the springs trail behind. */
+    const T = t + .05, c = T < cr ? T / cr : T < t1 ? 1 + (T - cr) / a.push : T < t2 ? 2 + (T - t1) / a.tf : 3 + (T - t2) / (end - t2); a.c = c; const K = (...k) => this.key(k, c), up = K([0, 0], [.95, -1.5], [1.6, 7], [2.08, 10], [2.32, 8.5], [2.55, -1], [2.8, -10], [3, -11.5], [3.2, -9], [3.45, 0], [4, 0]) * A, tilt = clamp(a.dy * .12, -4, 4) * K([1, 0], [2, 1], [3, 0]);
+    Object.assign(o, { hy: K([0, 0], [.9, -6], [1.6, -3], [2.1, 0], [2.6, 0], [3, 0], [3.2, -2.5], [3.42, -4], [4, 0]) * A - up / 2 - tilt, cy: K([0, 0], [.9, -7.5], [1.6, -2.5], [2.1, 0], [2.6, 0], [3, -1], [3.2, -6.5], [3.42, -7.6], [4, 0]) * A + up / 2 + tilt,
+      pp: K([0, 0], [.9, -20], [1.5, -8], [2, 0], [2.9, 0], [3.35, -12], [4, 0]) * A, fJ: K([0, 0], [.55, 0], [.95, 1], [1.4, .7], [1.8, 0]) * a.big, fK: K([2.7, 0], [2.95, 1], [3.55, 1], [3.8, 0]) * a.big,
+      flex: K([0, 0], [.9, 95], [1.6, 8], [2.15, -14], [2.35, -14], [2.6, 10], [2.85, 24], [3.1, 34], [3.4, 60], [4, 0]) * A, hx: K([0, 0], [.9, 1.5], [2, 0], [3.4, 2], [4, 0]),
+      nk: K([0, 0], [.9, -52], [1.6, -14], [2.1, -8], [2.5, -26], [2.9, -20], [3.3, -46], [4, 0]) * A, hd: K([0, 0], [.9, 2], [2.1, 4], [2.5, -8], [2.9, -12], [3.3, -2], [4, 0]) * A,
+      tb: K([0, -28], [.9, 72], [1.7, 84], [2.15, 70], [2.5, 46], [2.7, 48], [3, 58], [3.4, 62], [4, -28]) * A, tc: K([0, 62], [.9, 26], [2.1, 14], [2.6, 10], [3, 22], [3.4, 30], [4, 62]), ear: K([0, 0], [1.6, .12], [2.6, .12], [3.4, 0]), wide: K([0, 0], [.9, .5], [3.2, .4], [3.8, 0]), stiff: 1.6 });
+    if (t >= end) { this.air = null; this.jyNow = 0; for (const l of LEGS) { const F = this.foot[l]; F.mode = 'plant'; F.gy = F.pos.y - F.home.y; F.curl = 0; F.att = 0; } this.gh = .5 * (this.foot.LH.gy + this.foot.RH.gy); this.gc = .5 * (this.foot.LF.gy + this.foot.RF.gy); this.speed = a.v0 * .7; }
   }
+  /* a paw in the jump: on its take-off spot, then carried by the trunk along keyed offsets from its standing place, then onto its landing spot. Every hand-over is a blend, so no paw can snap. */
   airFoot(F, dt) {
-    const a = this.air, t = a.t, A = a.feet[F.l], lead = F.s < 0 ? 0 : 1, off = F.F ? a.cr + .02 + lead * .035 : a.t1 - .025 + lead * .04, land = F.F ? a.t2 - .03 + lead * .05 : a.t2 + .06 + lead * .055;
-    if (t < off || !a.t2) { F.pos.copy(A.lock); F.curl = 0; return; }
-    if (t >= land) { if (!A.down) { A.down = 1; const e = this.toWorld(v3(F.home.x + (F.F ? 3.5 : 7), 0, F.home.z * .8)); A.lock = v3(e.x, a.y0 + a.dy + F.home.y, e.z); A.from = F.pos.clone(); A.lt = 0; } A.lt = Math.min(1, A.lt + dt / .035); F.pos.lerpVectors(A.from, A.lock, A.lt); F.curl = 0; F.yaw = this.head; F.gy = a.y0 + a.dy; return; }
-    if (!A.off) { A.off = 1; A.start = F.pos.clone(); }
-    const f = clamp((t - off) / (land - off), 0, 1), tuck = Math.sin(Math.PI * f), base = this.toWorld(v3(F.home.x, 0, F.home.z * .75)), fw = a.dir; let dx, h;
-    if (F.F) { dx = lerp(-3, 18, ss(f * 1.5)) - 7 * Math.max(0, f - .75) * 4 * .8; h = 4 * tuck; } else { dx = lerp(-21, 9, ss((f - .25) * 1.5)); h = 4 * Math.sin(Math.PI * clamp(f * 1.05 - .05, 0, 1)); }
-    base.addScaledVector(fw, dx); base.y = a.y0 + this.jyNow + F.home.y + h; const k = ss(f * 5); F.pos.lerpVectors(A.start, base, k); const gy = this.ground(F.pos.x, F.pos.z) + F.home.y; if (F.pos.y < gy) F.pos.y = gy;
-    F.curl = F.F ? .9 * Math.sin(Math.PI * clamp(f * 1.35, 0, 1)) : .8 * Math.sin(Math.PI * Math.pow(f, .7)); F.yaw = this.head;
+    const a = this.air, t = a.t, A = a.feet[F.l], late = F.s < 0 ? 0 : 1, off = F.F ? (a.run ? .02 : a.cr - .05) + late * .025 : a.t1 - .02 + late * .015, land = F.F ? a.t2 - .01 + late * .035 : a.t2 + lerp(.07, .1, a.big) + late * .035, c = a.c === undefined ? 0 : a.c, K = (...k) => this.key(k, c), amp = lerp(.62, 1, a.big);
+    F.yaw = this.head; const w0 = t < off ? 0 : ss((t - off) / (F.F ? .13 : .11)), span = Math.min(.17, .5 * a.tf), w1 = ss((t - land + span) / span), g = A.lock.clone(), now = this.airAt(a, t), L = A.land.clone();
+    /* just before it touches and just after it leaves, a paw still travels with the body, so it meets and quits the ground without a jerk */
+    const ride = (v, when, k) => { const q = this.airAt(a, when); v.addScaledVector(a.dir, (now[0] - q[0]) * k); v.y += (now[1] - q[1]) * k; }; if (t < land) ride(L, land, ss((land - t) / .06)); if (t > off) ride(g, off, ss((t - off) / .06));
+    if (!a.run || !F.F) { const s = a.run ? clamp((t - late * .02) / .16, 0, 1) : clamp((t - (F.F ? .2 : .04) - late * .12) / .17, 0, 1); g.lerp(A.gather, ss(s)); g.y += (a.run ? 3.5 : 1.6) * Math.sin(Math.PI * s); }
+    const q = F.home.clone(); if (F.F) { q.x += K([1, 0], [1.7, 6], [2.12, 9], [2.35, 13], [2.6, 17], [2.85, 17], [3.05, 14]) * amp; q.y += K([1, 0], [1.7, 9], [2.12, 13], [2.35, 11], [2.6, 7.5], [2.85, 5], [3.05, 3]) * amp; q.z *= .8; }
+    else { q.x += K([1.6, -10], [2, -20], [2.3, -23], [2.52, -9], [2.75, 4], [3, 7], [3.2, 9]) * amp; q.y += K([1.6, 0], [2, 5], [2.3, 9], [2.52, 6], [2.75, 6], [3, 7], [3.2, 6]) * amp; q.z *= .85; }
+    const b = F.F ? this.I.Spine_5 : this.I.Hips, m = this.at(b, q), z = this.was; if (z) { m.x += this.pos.x - z.x; m.z += this.pos.z - z.z; m.y += (this.jyNow || 0) - z.y; }
+    const P = g.lerp(m, w0).lerp(L, w1), fl = this.level(P.x, P.z) + F.home.y, gy = t > a.t1 + .5 * a.tf ? Math.min(fl, A.land.y) : Math.min(fl, A.lock.y); if (P.y < gy) P.y = gy;
+    if (!F.F) { const S = this.at(b, this.h0[F.id[1]]), back = v3(-1, 0, 0).applyQuaternion(this.R[b]), down = v3(0, -1, 0).applyQuaternion(this.R[b]); if (z) { S.x += this.pos.x - z.x; S.z += this.pos.z - z.z; S.y += (this.jyNow || 0) - z.y; } const v = P.clone().sub(S), x = v.dot(back), y = v.dot(down), side = v.clone().addScaledVector(back, -x).addScaledVector(down, -y), ph = Math.atan2(x, y) / D, q1 = ph > 0 ? soft(ph, -90, 72) : ph, L = soft(Math.hypot(x, y), 0, 24.6 - 1.6 * ss((q1 - 45) / 15));
+      const far = P.clone().copy(S).add(side).addScaledVector(back, L * Math.sin(q1 * D)).addScaledVector(down, L * Math.cos(q1 * D)); if (far.y > P.y || t > a.t1) P.copy(far); if (P.y < gy) P.y = gy; }   // a hind paw never aims further than hip and leg can follow
+    F.pos.copy(P);
+    F.att = w0 * (1 - w1); F.curl = F.att * (F.F ? K([1, .3], [2, .95], [2.3, .8], [2.6, .25], [3, 0]) : K([2, .15], [2.3, .3], [2.7, .75], [3, .5]));
   }
 
   /* ---------- pose numbers -> bones ---------- */
   setBone(i, pos, q) { this.P[i].copy(pos); this.R[i].copy(q); }
   at(i, rest) { return rest.clone().sub(this.h0[i]).applyQuaternion(this.R[i]).add(this.P[i]); }
   solve(dt) {
+    this.was = v3(this.pos.x, this.jyNow || 0, this.pos.z);
     const p = this.p, I = this.I, H = new Q4().setFromAxisAngle(AY, this.head), jy = (this.jyNow || 0) + (this.air ? this.air.y0 : 0);
     /* trunk: bend the chain, then hang it between a hip height and a chest height */
     const ch = [0, 1, 2, 3, 4, 5, 6].map(i => I[i ? 'Spine_' + i : 'Hips']), wF = [0, .20, .22, .21, .17, .12, .08], wS = [0, .14, .17, .19, .19, .17, .14], q = new Q4(), qs = [], ps = [v3()];
@@ -310,6 +334,7 @@ class Cat {
   footFrames(F, H) {
     const p = this.p, b = clamp(p[F.l + 'b'], 0, 1); let M = F.pos.clone(), Rf = new Q4().setFromAxisAngle(AY, F.yaw || 0);
     if (b > .001) { const c = F.F ? this.I.Spine_5 : this.I.Hips, m = this.at(c, F.home.clone().add(v3(p[F.l + 'x'], p[F.l + 'y'], p[F.l + 'z']))); if (m.y < F.home.y * .8 + (this.ground(m.x, m.z) || 0)) m.y = F.home.y * .8 + this.ground(m.x, m.z); M.lerp(m, ss(b)); Rf.slerp(this.R[c], ss(b)); }
+    if (this.air && F.att) Rf.slerp(this.R[F.F ? this.I.Spine_5 : this.I.Hips], F.att);
     return [M, Rf, b];
   }
   legAngle(R, from, to, r0) { const v = to.clone().sub(from).applyQuaternion(R.clone().invert()); return (Math.atan2(v.x, -v.y) - Math.atan2(r0.x, -r0.y)) / D; }   // + = paw ahead
@@ -370,10 +395,13 @@ class Cat {
     const p = this.p, I = this.I, n = 12, hR = this.R[I.Hips], q = hR.clone(), ids = [], pts = [this.at(I.Hips, this.h0[I.Tail_01])]; const lv = H.clone().multiply(rotY(0)); q.slerp(H, .5 * (1 - Math.min(1, Math.abs(p.roll) / 40)));
     for (let i = 0; i < n; i++) { const b = I['Tail_' + String(i + 1).padStart(2, '0')]; ids.push(b); const w = i < 3 ? .333 : 0, c = i < 2 ? 0 : (i - 1) / 55; q.multiply(rotY((p.ty * w + p.ts * c))).multiply(rotZ(-(p.tb * w + p.tc * c))); const d = this.t0[b].clone().sub(this.h0[b]).applyQuaternion(q); const e = pts[i].clone().add(d), gy = this.ground(e.x, e.z) + 1.05 - i * .035; if (e.y < gy) { e.y = gy; const L = d.length(), v = e.clone().sub(pts[i]); v.setLength(L); e.copy(pts[i]).add(v); if (e.y < gy) e.y = gy; } pts.push(e); }
     const tw = clamp(p.tw, 0, 1), ext = i => 1 + ((i > n - 3 ? WRAP.tip : WRAP.k) - 1) * tw;
-    if (tw > .001) { const w = this.wrapPath(pts[0], n, (p.ts + 150) / 10); for (let i = 1; i <= n; i++) pts[i].lerp(w[i], ss(tw)); }
+    if (tw > .001) { const w = this.wrapPath(pts[0], n, (p.ts + 150) / 10); this.mixLine(pts, w, ss(tw)); }
     if (!this.tail || dt === 0 || this.tail[0].distanceTo(pts[0]) > 40) this.tail = pts.map(v => v.clone()), this.tv = pts.map(() => v3());
     else {
-      const sub = Math.max(1, Math.ceil(dt / .009)), h = dt / sub, T = this.tail, vv = this.tv, base0 = T[0].clone();
+      const sub = Math.max(1, Math.ceil(dt / .009)), h = dt / sub, T = this.tail, vv = this.tv;
+      if (!!this.air !== !!this.ride) { this.ride = !!this.air; if (this.tp) { const q = pts[0].clone().sub(this.tp[0]).multiplyScalar((this.ride ? -.9 : .9) / dt); for (const w of vv) w.add(q); } }
+      if (this.air) { const mv = pts[0].clone().sub(T[0]).multiplyScalar(.9); for (let i = 0; i <= n; i++) { T[i].add(mv); if (this.tp) this.tp[i].add(mv); } }   // in a jump the tail is carried along, so the push-off does not drag it down
+      const base0 = T[0].clone();
       for (let s = 1; s <= sub; s++) {
         T[0].lerpVectors(base0, pts[0], s / sub);
         for (let i = 1; i <= n; i++) { const k = lerp(620, 95, Math.pow((i - 1) / (n - 1), .7)) * p.stiff, c = 1.35 * Math.sqrt(k); const old = T[i].clone(); vv[i].addScaledVector(pts[i].clone().sub(T[i]), k * h).multiplyScalar(Math.max(0, 1 - c * h)); vv[i].addScaledVector(pts[i].clone().sub(this.tp ? this.tp[i] : pts[i]).multiplyScalar(1 / dt), c * h * .82); T[i].addScaledVector(vv[i], h); const L = this.h0[ids[i - 1]].distanceTo(this.t0[ids[i - 1]]) * ext(i), d = T[i].clone().sub(T[i - 1]).setLength(L); T[i].copy(T[i - 1]).add(d); const gy = this.ground(T[i].x, T[i].z) + 1 - i * .035; if (T[i].y < gy) T[i].y = gy; vv[i].copy(T[i]).sub(old).multiplyScalar(1 / h); }
@@ -382,9 +410,17 @@ class Cat {
     this.tp = pts; let r = hR.clone(); for (let i = 0; i < n; i++) { const b = ids[i], d0 = this.t0[b].clone().sub(this.h0[b]).applyQuaternion(r).normalize(), d1 = this.tail[i + 1].clone().sub(this.tail[i]).normalize(); r = new Q4().setFromUnitVectors(d0, d1).multiply(r); this.setBone(b, this.tail[i], r); }
   }
 
+  /* line a turns into line b link by link (heading, slope, length), so a tail on its way round never folds through itself */
+  mixLine(a, b, t) {
+    if (t >= 1) { for (let i = 1; i < a.length; i++) a[i].copy(b[i]); return; }
+    const back = this.head + Math.PI, near = (x, y) => y + Math.atan2(Math.sin(x - y), Math.cos(x - y)); let ha = back, hb = back; const o = [a[0].clone()];
+    for (let i = 1; i < a.length; i++) { const u = a[i].clone().sub(a[i - 1]), v = b[i].clone().sub(b[i - 1]), lu = u.length(), lv = v.length(), fu = Math.hypot(u.x, u.z), fv = Math.hypot(v.x, v.z); if (fu > .15 * lu) ha = near(Math.atan2(-u.z, u.x), ha); if (fv > .15 * lv) hb = near(Math.atan2(-v.z, v.x), hb);
+      const h = lerp(ha, hb, t), e = lerp(Math.atan2(u.y, fu), Math.atan2(v.y, fv), t), l = lerp(lu, lv, t); o.push(o[i - 1].clone().add(v3(l * Math.cos(e) * Math.cos(h), l * Math.sin(e), -l * Math.cos(e) * Math.sin(h)))); }
+    for (let i = 1; i < a.length; i++) a[i].copy(o[i]);
+  }
   /* n + 1 points spaced evenly from the tail root along WRAP (cat frame, cm); sway curls the tip a little */
   wrapPath(root, n, sway) {
-    const g = this.ground(this.pos.x, this.pos.z) || 0, c = [root.clone(), ...WRAP.path.map(q => { const v = this.toWorld(v3(...q)); v.y += g; return v; })], cu = new THREE.CatmullRomCurve3(c, false, 'centripetal'), o = cu.getSpacedPoints(n); o[0].copy(root);
+    const g = this.ground(this.pos.x, this.pos.z) || 0, u = ss(this.p.cu), c = [root.clone(), ...WRAP.path.map((q, i) => { const v = this.toWorld(v3(...q).lerp(v3(...WRAP.lie[i]), ss(this.p.tl)).lerp(v3(...WRAP.wash[i]), ss(this.p.tk)).lerp(v3(...WRAP.curl[i]), u)); v.y += g; return v; })], cu = new THREE.CatmullRomCurve3(c, false, 'centripetal'), o = cu.getSpacedPoints(n); o[0].copy(root);
     let a = 0; const len = cu.getLength(), at = [0]; for (let i = 1; i <= n; i++) at.push(a += 1.523 * (i > n - 3 ? WRAP.tip : WRAP.k)); for (let i = 1; i <= n; i++) cu.getPointAt(Math.min(1, at[i] / Math.max(a, len)), o[i]);
     const f = this.fwd(); for (let i = n - 3; i <= n; i++) o[i].addScaledVector(f, sway * .35 * ((i - n + 4) / 4) ** 2); return o;
   }
@@ -427,6 +463,8 @@ class Cat {
     const fl = M_.flat; if (fl) for (let j = 0; j < fl.v.length; j++) { const w = clamp(this.p[(V[fl.v[j] * 3 + 2] < 0 ? 'L' : 'R') + 'Ff'], 0, 1); if (w < .001) continue; const q = fl.v[j] * 3, d = j * 3, e = fl.b[j] * 12; for (let r = 0; r < 3; r++) S[q + r] += w * (m[e + r * 4] * fl.d[d] + m[e + r * 4 + 1] * fl.d[d + 1] + m[e + r * 4 + 2] * fl.d[d + 2]); }   // front paw lying flat: the heel pad comes down to the floor
     const O = this.out, g0 = this.ground(this.pos.x, this.pos.z) || 0; const free = 1 - (this.pw > 0 && this.pk ? this.poseWeight() : 0); O.set(S);   // poses fitted to a photo already have their final skin
     if (this.mush) { const sm = this.smooth(S), F = this.frames(sm), d = this.del; for (let i = 0; i < n; i++) { const q = i * 3, f = i * 9, w = free * this.mask[i] * (this.sat ? 1 - this.sat[i] : 1); if (!w) continue; const v = [0, 1, 2].map(k => sm[q + k] + d[q] * F[f + k] + d[q + 1] * F[f + 3 + k] + d[q + 2] * F[f + 6 + k] - S[q + k]), l = Math.hypot(...v), c = w / Math.sqrt(1 + (l / this.slip) ** 2); for (let k = 0; k < 3; k++) O[q + k] = S[q + k] + c * v[k]; } }
+    /* small hand-overs of skin where a pose presses two parts together: offsets kept in one bone's frame, faded in with the pose */
+    const fx = M_.fix; if (fx) for (const k in fx) { const f = fx[k], w = free * (k === 'sit' ? Math.min(ss((this.p.shL - .3) / .7), ss((this.p.shR - .3) / .7)) : ss(this.p[k])); if (w < .001) continue; for (let j = 0; j < f.v.length; j++) { const q = f.v[j] * 3, d = j * 3, e = f.b[j] * 12; for (let r = 0; r < 3; r++) O[q + r] += w * (m[e + r * 4] * f.d[d] + m[e + r * 4 + 1] * f.d[d + 1] + m[e + r * 4 + 2] * f.d[d + 2]); } }
     for (let i = 0; i < n; i++) { const q = i * 3; if (O[q + 1] > g0 + 8) continue; let g = this.ground(O[q], O[q + 2]) || 0; if (Math.abs(g - g0) > 6) g = g0; if (O[q + 1] < g - .25) O[q + 1] = g - .25; }
     return O;
   }
@@ -458,23 +496,30 @@ const both = (k, v) => ({ ['L' + k]: v, ['R' + k]: v });
 const keyed = (t, ks) => { let i = 0; while (i < ks.length - 1 && t >= ks[i + 1][0]) i++; return ks[i][1]; };
 const SIT = { pp: -21, shL: 1, shR: 1, tw: 1, hx: 2.2, hy: -21, cy: 1.2, flex: 42, nk: 12, hd: 2, tb: 6, tc: -14, ty: -34, ts: -165, ...both('Hx', 16), ...both('Hf', 1), LHo: .38, RHo: .38, LHz: -.8, RHz: .8, ...both('Fx', -1.0), LFz: 1.3, RFz: -1.3 };
 /* where the tail lies when he sits: root, round his left haunch, tip at the front paws. k, tip = how much longer the links get on the way */
-const WRAP = { k: 1.8, tip: 1.3, knee: .6, path: [[-40.6, 2.0, -1.7], [-39.8, 1.5, -5.2], [-36.2, 1.4, -8.9], [-30, 1.4, -10.9], [-23, 1.4, -10.7], [-17, 1.5, -7.6]] };
-const LOAF = { haunch: .8, hx: 0, hy: -17, cy: -14.7, flex: 5, nk: 20, hd: 0, tb: -34, tc: -30, ty: 34, ts: 165, ...both('Hx', 11.5), ...both('Hf', 1), LHo: .35, RHo: .35, LHz: -1, RHz: 1, ...both('Fx', 6), ...both('Ff', 1), LFz: 1.2, RFz: -1.2, LFo: .5, RFo: .5, lid: .5 };
+const WRAP = { k: 1.8, tip: 1.3, knee: .6, path: [[-40.6, 2.0, -1.7], [-39.8, 1.5, -5.2], [-36.2, 1.4, -8.9], [-30, 1.4, -10.9], [-23, 1.4, -10.7], [-17, 1.5, -7.6]],
+  lie: [[-49.4, 4.0, -2.0], [-50.0, 1.6, -6.2], [-48.6, 1.4, -10.8], [-42.6, 1.4, -13.8], [-35.6, 1.4, -14.2], [-29, 1.6, -12.6]],
+  wash: [[-42.8, 1.7, -1.2], [-46.8, 1.4, -5], [-51, 1.4, -9.4], [-53.4, 1.4, -14.8], [-52, 1.8, -20.2], [-47.6, 3.6, -23.4]],
+  curl: [[-49.6, 4.2, -2.6], [-50.0, 1.9, -8.6], [-46.4, 1.4, -14.6], [-39.8, 1.4, -19.0], [-32, 1.4, -21.4], [-25, 1.5, -21.6]] };   // curl: the same tail when he sleeps on his right side, round behind the thighs and along the hind paws
+const LOAF = { hx: -1.9, hy: -18.4, cy: -13, flex: 8.6, pp: -8.4, haunch: .77, nk: 20, hd: 0, tw: 1, tl: 1, ts: -165, ...both('Hx', 9.1), ...both('Hf', 1), LHo: .35, RHo: .35, LHz: -.5, RHz: .5, ...both('Fx', 12.5), ...both('Ff', 1), LFz: 1.2, RFz: -1.2, LFo: .14, RFo: .14, fL: 1, lid: .5 };   // belly down, forearms flat in front of the chest, tail on the ground round his left side
 const STRETCH = { smile: .6, squint: .7, browUp: .4, hx: -1.5, hy: 6, cy: -10.6, flex: -36, nk: -15, hd: 0, tb: 52, tc: 95, ts: 8, ...both('Fx', 12.2), ...both('Ff', 1), ...both('Hx', 1), lid: .4, ear: 0 };
+const CURL = { hy: -16.8, cy: -17.9, flex: 88.7, roll: 70.3, hb: 1, nk: -49.8, hd: -51.4, hyaw: 11.1, hroll: 15.1, tw: 1, cu: 1, LHb: 1, RHb: 1, LFb: 1, RFb: 1, LHx: -2.8, RHx: -4.4, LHy: -0.74, RHy: 4.8, LFx: 14.7, RFx: 6.0, LFy: 10.2, RFy: 5.3, LFc: 0.59, RFc: 0.64, haunch: 0.6, LHz: 2.8, RFz: -0.82, RFo: 0.28, LHo: 0.35, LFo: 0.08, RHo: 0.18, LFz: 2.1, RHz: -2.6, lid: 1, ear: .12, breath: 1.7, stiff: .8 };
+const GROOM = { ...SIT, flex: 37.87, nk: -35.7, hd: -17.51, RFx: 7.39, RFz: 1.11, hyaw: 11.08, hroll: -2.98, side: 5.57, RFb: 1, RFy: 11.97, RFc: 0.92, RFo: 0.3, twist: -2.14, fG: 1 };   // right paw held to his mouth, elbow down
+const WASH = { ...SIT, pp: -55.74, shR: 0, hy: -21.45, cy: -2.6, flex: 28.4, nk: -20.41, hd: -25.52, RHx: 17.11, RHf: 0, RHo: 0.59, RHz: 12.5, LFx: 1.36, RFx: -2.91, LFz: 0.7, RFz: -2.08, side: 56.33, roll: 5.69, hyaw: 102.9, hroll: -16.32, haunch: 0.21, RHb: 1, RHy: 27.67, RHc: 1, twist: -17.25, yaw: 3.88, tk: 1, tk: 1, fC: 1 };   // right hind leg up, back and neck bent round to it
 Cat.ACTS = {
   meow: { still: 1, dur: 2.2, next: 'sit', rate: 9, pose: t => ({ ...SIT, hd: t > .5 && t < 1.5 ? 10 : 2, ...(t > .5 && t < 1.45 ? face('mew', { lid: .2 }) : {}) }) },
   sit: { still: 1, rate: 5, pose: (t, c) => ({ ...SIT, hyaw: c.gz[0] * .9, hd: 2 + c.gz[1] * .7, hroll: c.gz[0] * .08, ts: -150 + 10 * Math.sin(t * 1.1) }) },
   loaf: { still: 1, rate: 4, pose: (t, c) => ({ ...LOAF, hyaw: c.gz[0] * .45, smile: .5, squint: .4, browUp: .35, lid: .4 + .35 * Math.sin(t * .5) }) },
   /* down into the bow, hold, push the chest up over the paws, step them back, then lean forward and round the back */
   stretch: { still: 1, dur: 5.8, rate: 5, pose: t => t < 3 ? STRETCH : t < 3.55 ? { ...STRETCH, hx: 1, hy: 2, cy: -4.5, flex: 0, nk: -14, tb: 30, ...both('Fx', 10), ...both('Ff', 0) } : t < 5.2 ? { hx: 4, hy: 1.5, cy: 1.5, flex: 34, nk: -8, hd: -8, tb: -50, tc: 70, ...both('Fx', 1), ...both('Hx', 1), lid: .7 } : {} },
-  groom: { still: 1, dur: 7.5, next: 'sit', rate: 7, pose: t => { const s = Math.sin(t * 9.5), up = t > .5 && t < 6.8; return { ...SIT, nk: up ? -30 + 3 * s : 10, hd: up ? -32 + 7 * s : 0, hyaw: up ? 5 : 0, hroll: up ? 10 : 0, lid: up ? .6 : .2, ...(up ? { jy: 9 + 4 * s, tongue: .9 + .3 * s, squint: .4 } : {}), side: 4, ...(up ? { RFb: 1, RFx: 10.6, RFy: 15 + .5 * s, RFz: -2.4, RFc: .75, RFo: .3 } : {}) }; } },
+  groom: { still: 1, dur: 7.5, next: 'sit', rate: 7, pose: t => { const s = Math.sin(t * 9.5), up = t > .3 && t < 6.7, dn = t > .55 && t < 6.9; return { ...(up ? GROOM : SIT), ...(dn ? { nk: GROOM.nk + 2 * s, hd: GROOM.hd + 4 * s, hyaw: GROOM.hyaw, hroll: GROOM.hroll, lid: .6, squint: .4, jy: 9 + 4 * s, tongue: .9 + .3 * s } : { nk: 10, hd: 0, hyaw: 0, hroll: 0, lid: .2 }) }; } },
   swipe: { still: 1, dur: 3.4, rate: 11, pose: t => { const k = (t - .7) % .62, hit = t > .7 && t < 2.6, h = hit && k < .2; return { hy: -4, cy: -1.5, hx: -1.5, flex: 6, nk: 4, hd: -2, hyaw: 6, tb: -14, tc: 40, ts: 30 * Math.sin(t * 6), ear: .1, browDown: .5, wide: .7, ...(h ? { jy: 7, snarl: .35 } : {}), ...both('Hf', .25), ...(t > .4 && t < 2.7 ? { RFb: .0, RFy: h ? 27 : 23, RFx: h ? 21 : 15, RFz: h ? 2 : 3, RFc: h ? -.25 : .7 } : {}) }; } },
   pounce: { still: 1, dur: 2.2, rate: 8, pose: (t, c, o) => { const w = Math.sin(t * 15) * ss((t - .8) * 2); if (t > 2.1) c.jump(62, c.ground(c.pos.x + 62 * Math.cos(c.head), c.pos.z - 62 * Math.sin(c.head))); return { hy: .5, cy: -14.5, hx: -2, hz: .9 * w, roll: 3 * w, side: 5 * w, yaw: 2 * w, flex: -10, nk: 6, hd: 4, tb: -48, tc: 34, ts: 38 * Math.sin(t * 7), ear: .05, lid: 0, browDown: .55, wide: .7, ...both('Hf', .2), ...both('Hx', 1), ...both('Fx', 8), ...both('Ff', .7), LFo: .5, RFo: .5 }; } },
-  clean: { still: 1, dur: 7, next: 'sit', rate: 6, pose: t => { if (t < .6 || t > 6) return SIT; const s = Math.sin(t * 8); return { ...SIT, flex: 31, side: 39, roll: 24, nk: 6 + 3 * s, hd: -55 + 7 * s, hyaw: 68, hroll: -10, ty: -34, ts: -150, tw: 0, shR: 0, pp: -34, hy: -19.5, haunch: .6, lid: .7, jy: 9 + 4 * s, tongue: .9 + .3 * s, RHb: 1, RHf: 0, RHx: 19, RHy: 22, RHz: 9.4, RHc: .2, RHo: .5 }; } },
-  chin: { still: 1, rate: 3, pose: (t, c) => ({ ...LOAF, hy: -15.6, cy: -15.8, flex: 8, nk: -62, hd: 30, hyaw: c.gz[0] * .2, tb: -34, tc: -10, ...both('Fx', 12), LFz: -.5, RFz: .5, LFo: 0, RFo: 0, splay: 14, earY: 8, lid: .55 + .3 * Math.sin(t * .4) }) },
+  clean: { still: 1, dur: 7.6, next: 'sit', rate: 6, pose: t => { if (t < .5 || t > 6.4) return SIT; const s = Math.sin(t * 8); return { ...WASH, ...(t < 1.1 || t > 5.9 ? { nk: 20, hd: 4, hyaw: 20, hroll: 0 } : { nk: WASH.nk + 2 * s, hd: WASH.hd + 4 * s, lid: .7, jy: 9 + 4 * s, tongue: .9 + .3 * s }) }; } },   // leg first, then the head comes down to it; the head leaves first too
+  chin: { still: 1, rate: 3, pose: (t, c) => ({ ...LOAF, fL: 0, hy: -15.6, cy: -15.8, flex: 8, nk: -62, hd: 30, hyaw: c.gz[0] * .2, tb: -34, tc: -10, ...both('Fx', 12), LFz: -.5, RFz: .5, LFo: 0, RFo: 0, splay: 14, earY: 8, lid: .55 + .3 * Math.sin(t * .4) }) },
   hiss: { still: 1, dur: 3.2, rate: 9, pose: t => ({ ...(t > .15 && t < 2.7 ? face('angry', { jy: 26 }) : { browDown: .6, splay: 30, earY: 20 }), hx: -5, hy: -8.5, cy: -6.5, flex: 24, side: 6, yaw: 4, nk: -10, hd: -4, hyaw: 10, tb: -16, tc: 30, ts: 30 * Math.sin(t * 9), ...both('Hf', .5), ...both('Hx', 3), LFx: 3, LFo: .7, RFo: .6, ...(t > .25 && t < 2.6 ? { RFy: 7.5, RFx: 7, RFc: .5 } : {}) }) },
-  sleep: { still: 1, rate: 3, pose: t => { const s = ss((t - .7) / 1.6); return s < .05 ? LOAF : { hy: -14.6, cy: -15.0, hx: 0, side: 118 * s, flex: 34, roll: -24 * s, nk: -34 * s, hd: -24 * s, hyaw: 104 * s, hroll: 16 * s, tb: -30, tc: -20, ty: 40 * s, ts: 215 * s, lid: 1, ear: .12, breath: 1.7, stiff: .8, ...both('Hb', s), ...both('Fb', s), LHx: 8, RHx: 10, LHy: 7.5, RHy: 9, ...both('Hf', .6), LFx: -7, RFx: -8, LFy: 9.5, RFy: 10.5, LFc: .6, RFc: .6 }; } },
+  /* down into the loaf, over onto his right side, then nose and hind paws come together and the upper paws drop in front of him */
+  sleep: { still: 1, rate: 3.2, pose: t => t < 1 ? LOAF : CURL },
   roll: { still: 1, dur: 7, next: 'loaf', rate: 4, pose: t => { if (t < .8) return LOAF; const on = t < 5.6, w = Math.sin(t * 2.6), r = on ? 150 + 13 * w : 20; return { hy: -15.6, cy: -15.4, flex: 10, side: 14 * w, roll: r, twist: 14 * w, hb: on ? .85 : 0, nk: on ? -4 : 0, hd: on ? 14 : 0, hyaw: 16 * w, tb: 4, tc: 10, ty: 14, ts: 46 * w, smile: on ? 1 : .4, squint: .8, browUp: .4, lid: .3, ear: .1, stiff: .7, ...both('Hb', on ? 1 : .5), ...both('Fb', on ? 1 : .5), LHx: 6 + 2 * w, RHx: 5 - 2 * w, LHy: 5 + 2 * w, RHy: 4 - 3 * w, LFx: 3 + 2 * w, RFx: 2 - 2 * w, LFy: 7.5, RFy: 6, LFc: .8, RFc: .65, LHo: .6, RHo: .6 }; } }
 };
-Cat.FACES = FACES; Cat.MUSCLES = MUSCLES; Cat.LIMITS = LIMITS; Cat.REST = REST; Cat.SIT = SIT; Cat.LEGS = LEGS; Cat.gaitAt = gaitAt; return Cat;
+Cat.FACES = FACES; Cat.MUSCLES = MUSCLES; Cat.LIMITS = LIMITS; Cat.REST = REST; Cat.SIT = SIT; Cat.LOAF = LOAF; Cat.GROOM = GROOM; Cat.WASH = WASH; Cat.LEGS = LEGS; Cat.gaitAt = gaitAt; return Cat;
 });
