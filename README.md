@@ -1,8 +1,13 @@
 # Sniper's Saunter
 
-**Sniper on the island**: walk a low-poly cat named Sniper around a small floating meadow island. The game is in `web/`.
+**Sniper in the forest**: send a low-poly cat named Sniper around a forest glade with a stream, a stone bridge and
+glyph stones. Point and click only (mouse or touch). The game is in `web/`.
 Every push to `main` zips `web/` into `game.zip` on the latest GitHub release, which Wispwood serves.
 To run it locally: `cd web && python3 -m http.server`.
+
+# Archived: Sniper on the island
+
+The earlier game, in `archive/island/`. Its last hosted version is release `build-96`.
 
 # Archived: Sniper Viewer and mesh editor
 

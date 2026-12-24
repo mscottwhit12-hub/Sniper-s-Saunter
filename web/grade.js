@@ -1,41 +1,35 @@
-// Finishing grade: draws the scene to a linear HDR buffer, adds a soft glow, then curve, split tone and vignette.
-// makeGrade(THREE, renderer) -> { render(scene, camera, mb) }
-// mb is null, or { mid, moved, floor } for Sniper: his centre, how far he moved since the last frame, and the
-// height of his feet (metres). Motion blur smears each pixel along the path it took since the last frame.
+// Edges get 4 samples a pixel; with scale above 1 the scene is also drawn larger and shrunk, which cleans up thin gaps, grass and joints.
+// Finishing: draws the scene (packed, see PACK in shade.js) to an HDR buffer, darkens creases (screen-space occlusion), adds glow, then curve, split tone and vignette, then motion blur.
+// Motion blur: every pixel is smeared along the way the camera made it move since the last frame. Sniper stays sharp: his material writes alpha 0, everything else 1. While the camera rests the pass is skipped.
+// makeGrade(THREE, renderer) -> { render(scene, camera, dt), ao, scale, motion } dt: seconds since the last frame, 0 or left out = no motion blur
 function makeGrade(THREE, r) {
-  const opt = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
-  const main = new THREE.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: true, stencilBuffer: true, samples: 4 }), a = new THREE.WebGLRenderTarget(4, 4, opt), b = new THREE.WebGLRenderTarget(4, 4, opt);
-  // stencilBuffer is on only because three then allocates 24-bit depth; 16-bit shows stair-steps at this scale.
-  main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type); main.depthTexture.format = THREE.DepthStencilFormat;
+  const opt = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }, dt = new THREE.DepthTexture(4, 4, THREE.UnsignedInt248Type, undefined, undefined, undefined, undefined, undefined, undefined, THREE.DepthStencilFormat);
+  const main = new THREE.WebGLRenderTarget(4, 4, { ...opt, depthBuffer: true, stencilBuffer: true, samples: 4, depthTexture: dt }), a = new THREE.WebGLRenderTarget(4, 4, opt), b = new THREE.WebGLRenderTarget(4, 4, opt), oa = new THREE.WebGLRenderTarget(4, 4, opt), ob = new THREE.WebGLRenderTarget(4, 4, opt);
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), scene = new THREE.Scene(), quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false; scene.add(quad);
-  const pass = (frag, u) => new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { t: { value: null }, d: { value: new THREE.Vector2() }, ...u }, vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'varying vec2 v; uniform sampler2D t; uniform vec2 d;' + frag });
-  const bright = pass('void main(){vec3 c=vec3(0.); for(int i=0;i<4;i++) c+=min(texture2D(t,v+d*vec2(i<2?-1.:1.,(i==0||i==2)?-1.:1.)).rgb,vec3(4.)); c*=.25; float l=dot(c,vec3(.3,.6,.1)); gl_FragColor=vec4(c*smoothstep(.8,1.7,l),1.);}');
+  const pass = (frag, u) => new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { t: { value: null }, d: { value: new THREE.Vector2() }, ...u }, vertexShader: 'varying vec2 v; void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: 'varying vec2 v; uniform sampler2D t; uniform vec2 d; vec3 un(vec3 c){ c=min(c*c,.985); return c/(1.-c); }' + frag });
+  const Z = 'uniform sampler2D z; uniform vec4 P; float dz(vec2 q){ float n=texture2D(z,q).r*2.-1.; return 2.*P.x*P.y/(P.y+P.x-n*(P.y-P.x)); } vec3 vp(vec2 q){ float k=dz(q); return vec3((q*2.-1.)*P.zw*k,-k); }', zu = () => ({ z: { value: dt }, P: { value: new THREE.Vector4() } });
+  const occ = pass(Z + `void main(){ vec3 p=vp(v); if(-p.z>45.){ gl_FragColor=vec4(1.); return; } vec2 e=d; vec3 dx=vp(v+vec2(e.x,0.))-p, dX=p-vp(v-vec2(e.x,0.)), dy=vp(v+vec2(0.,e.y))-p, dY=p-vp(v-vec2(0.,e.y)); vec3 n=normalize(cross(abs(dx.z)<abs(dX.z)?dx:dX,abs(dy.z)<abs(dY.z)?dy:dY));
+      float R=clamp(.045+.028*-p.z,.05,.5), a0=6.283*fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))), s=0.; vec2 k=R/(-p.z)/P.zw*.5; for(int i=0;i<9;i++){ float f=(float(i)+.5)/9., a=a0+float(i)*2.4; vec3 q=vp(v+vec2(cos(a),sin(a))*k*sqrt(f))-p; float l=length(q); s+=max(dot(n,q)/(l+1e-4)-.12,0.)*smoothstep(R*2.2,R*.3,l); } gl_FragColor=vec4(vec3(clamp(1.-s*.235,0.,1.)),1.); }`, zu());
+  const smooth = pass(Z + 'void main(){ float c=dz(v), s=0., w=0.; for(int i=-3;i<=3;i++){ vec2 q=v+d*float(i); float k=exp(-abs(dz(q)-c)/(c*.025+.01)); s+=texture2D(t,q).r*k; w+=k; } gl_FragColor=vec4(vec3(s/w),1.); }', zu());
+  const bright = pass('void main(){vec3 c=vec3(0.); for(int i=0;i<4;i++) c+=min(un(texture2D(t,v+d*vec2(i<2?-1.:1.,(i==0||i==2)?-1.:1.)).rgb),vec3(4.)); c*=.25; float l=dot(c,vec3(.3,.6,.1)); gl_FragColor=vec4(c*smoothstep(.95,1.9,l),1.);}');
   const blur = pass('void main(){vec3 c=texture2D(t,v).rgb*.227; c+=(texture2D(t,v+d*1.385).rgb+texture2D(t,v-d*1.385).rgb)*.316; c+=(texture2D(t,v+d*3.231).rgb+texture2D(t,v-d*3.231).rgb)*.0703; gl_FragColor=vec4(c,1.);}');
-  const final = pass(`uniform sampler2D g, z; uniform float amt, low; uniform mat4 inv, prev; uniform vec3 mid, moved;
-    vec3 image(){ vec3 c=texture2D(t,v).rgb; if(amt==0.) return c;
-      vec4 w=inv*vec4(vec3(v,texture2D(z,v).x)*2.-1.,1.); w/=w.w;
-      if(w.y>low && distance(w.xyz,mid)<.38) w.xyz-=moved;               // Sniper moves with the camera
-      vec4 q=prev*w; if(q.w<=0.) return c;
-      vec2 s=(v-(q.xy/q.w*.5+.5))*amt; float l=length(s); if(l>.045) s*=.045/l;
-      for(int i=1;i<12;i++) c+=texture2D(t,v+s*(float(i)/11.-.5)).rgb; return c/12.; }
-    void main(){ vec3 c=image()+texture2D(g,v).rgb*.34;
-      c=c*(1.+c*.10)/(1.+c*.42);                                   // roll off the brightest light
-      c=pow(max(c,0.),vec3(1./2.2)); float l=dot(c,vec3(.3,.59,.11));
-      c=mix(c,c*c*(3.-2.*c),.42);                                   // contrast curve
-      c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,1.08);                  // saturation
-      c+=mix(vec3(-.012,.0,.030),vec3(.022,.008,-.022),smoothstep(.12,.75,l)); // cool shade, warm light
-      vec2 q=v-.5; c*=1.-.42*smoothstep(.18,.62,dot(q,q)*1.15);
-      gl_FragColor=vec4(c,1.); }`, { g: { value: null }, z: { value: main.depthTexture }, amt: { value: 0 }, low: { value: 0 }, inv: { value: new THREE.Matrix4() }, prev: { value: new THREE.Matrix4() }, mid: { value: new THREE.Vector3() }, moved: { value: new THREE.Vector3() } });
-  const run = (m, src, dst, x, y) => { quad.material = m; m.uniforms.t.value = src; m.uniforms.d.value.set(x, y); r.setRenderTarget(dst); r.render(scene, cam); };
-  const S = new THREE.Vector2(), now = new THREE.Matrix4(), last = new THREE.Matrix4(); let seen = false;
-  return { render(sc, c, mb) {
-    r.getDrawingBufferSize(S); const w = Math.max(4, S.x >> 2), h = Math.max(4, S.y >> 2); if (main.width !== S.x || main.height !== S.y) { main.setSize(S.x, S.y); a.setSize(w, h); b.setSize(w, h); }
-    r.setRenderTarget(main); r.render(sc, c);
-    run(bright, main.texture, a, 1 / S.x, 1 / S.y);
-    for (const k of [1, 2.2]) { run(blur, a.texture, b, k / w, 0); run(blur, b.texture, a, 0, k / h); }
-    const u = final.uniforms; c.updateMatrixWorld(); now.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
-    u.amt.value = mb && seen ? .8 : 0; if (mb) { u.inv.value.copy(now).invert(); u.prev.value.copy(last); u.mid.value.copy(mb.mid); u.moved.value.copy(mb.moved); u.low.value = mb.floor; }
-    last.copy(now); seen = true;
-    final.uniforms.g.value = a.texture; run(final, main.texture, null, 0, 0);
+  const final = pass(`uniform sampler2D g, o; uniform float keep; void main(){ vec3 c=un((texture2D(t,v+d).rgb+texture2D(t,v-d).rgb+texture2D(t,v+vec2(d.x,-d.y)).rgb+texture2D(t,v+vec2(-d.x,d.y)).rgb)*.25)*1.16; float ao=mix(1.,texture2D(o,v).r,.8); c*=mix(vec3(ao),vec3(1.),smoothstep(.0,1.,c*.45)*.6); c+=texture2D(g,v).rgb*.40;
+      c=c*(1.+c*.10)/(1.+c*.42); c=min(pow(max(c,0.),vec3(1./2.2)),1.); float l=dot(c,vec3(.3,.59,.11)); c=mix(c,c*c*(3.-2.*c),.44); c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,.98); c+=mix(vec3(-.008,.0,.022),vec3(.018,.007,-.018),smoothstep(.12,.75,l))*1.3; vec2 q=v-.5; c*=1.-.34*smoothstep(.18,.64,dot(q,q)*1.15); c+=(fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00583))))-.5)/255.; gl_FragColor=vec4(c,mix(1.,texture2D(t,v).a,keep)); }`, { g: { value: null }, o: { value: null }, keep: { value: 0 } });
+  // M takes a point on the screen now to where it was a frame ago; gain turns one frame's movement into the shutter time. A smear is never longer than a twenty-fifth of the picture's height.
+  const smear = pass(`uniform sampler2D z; uniform mat4 M; uniform float gain, asp; void main(){ vec4 c=texture2D(t,v); vec4 q=M*vec4(vec3(v,texture2D(z,v).r)*2.-1.,1.); vec2 m=(v-(q.xy/q.w*.5+.5))*gain; float l=length(m*vec2(asp,1.)); m*=min(1.,.04/max(l,1e-6));
+      vec3 s=c.rgb*c.rgb*.05; float w=.05, j=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5; for(int i=0;i<12;i++){ vec4 p=texture2D(t,clamp(v+m*((float(i)+.5+j)/12.-.5),0.,1.)); s+=p.rgb*p.rgb*p.a; w+=p.a; } gl_FragColor=vec4(mix(c.rgb,sqrt(s/w),c.a),1.); }`, { z: { value: dt }, M: { value: new THREE.Matrix4() }, gain: { value: 0 }, asp: { value: 1 } });
+  const SHUTTER = 1 / 36, shot = new THREE.WebGLRenderTarget(4, 4, { ...opt, type: THREE.UnsignedByteType }), was = new THREE.Matrix4(), now = new THREE.Matrix4(), eye = new THREE.Vector3(); let aspect = 0;
+  const run = (m, src, dst, x, y) => { quad.material = m; m.uniforms.t.value = src; m.uniforms.d.value.set(x, y); r.setRenderTarget(dst); r.render(scene, cam); }, S = new THREE.Vector2(), one = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); one.needsUpdate = true;
+  const G = { ao: true, scale: 1, motion: true, main, render(sc, c, sec = 0) {
+    r.getDrawingBufferSize(S); const k = Math.min(G.scale, 8192 / S.x, 8192 / S.y), W = Math.round(S.x * k), H = Math.round(S.y * k), w = Math.max(4, S.x >> 2), h = Math.max(4, S.y >> 2), hw = Math.max(4, S.x >> 1), hh = Math.max(4, S.y >> 1); if (main.width !== W || main.height !== H) main.setSize(W, H); if (a.width !== w || a.height !== h || oa.width !== hw || oa.height !== hh) { a.setSize(w, h); b.setSize(w, h); oa.setSize(hw, hh); ob.setSize(hw, hh); }
+    r.setRenderTarget(main); r.render(sc, c); const info = { calls: r.info.render.calls, tris: r.info.render.triangles };
+    if (G.ao) { const ty = Math.tan(c.fov * Math.PI / 360); for (const m of [occ, smooth]) m.uniforms.P.value.set(c.near, c.far, ty * c.aspect, ty); run(occ, main.texture, oa, 1 / W, 1 / H); run(smooth, oa.texture, ob, 1 / hw, 0); run(smooth, ob.texture, oa, 0, 1 / hh); }
+    run(bright, main.texture, a, 1 / S.x, 1 / S.y); for (const q of [1, 2.2]) { run(blur, a.texture, b, q / w, 0); run(blur, b.texture, a, 0, q / h); }
+    final.uniforms.g.value = a.texture; final.uniforms.o.value = G.ao ? oa.texture : one;
+    now.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); const M = smear.uniforms.M.value.copy(now).invert().premultiply(was), e = M.elements, k0 = e[15] || 1;   // the unit matrix = nothing moved
+    let far = 0; for (let i = 0; i < 16; i++) far = Math.max(far, Math.abs(e[i] / k0 - +(i % 5 === 0))); const go = G.motion && sec > 0 && far > 2e-5 && aspect === c.aspect && eye.distanceTo(c.position) < Math.max(.6, sec * 12); was.copy(now); eye.copy(c.position); aspect = c.aspect;   // a jump of the camera is a cut, not a movement
+    if (go && (shot.width !== S.x || shot.height !== S.y)) shot.setSize(S.x, S.y); final.uniforms.keep.value = +go; run(final, main.texture, go ? shot : null, k > 1 ? .25 / S.x : 0, k > 1 ? .25 / S.y : 0);
+    if (go) { smear.uniforms.gain.value = SHUTTER / sec; smear.uniforms.asp.value = c.aspect; run(smear, shot.texture, null, 0, 0); } G.info = info; G.smeared = go;
   } };
+  return G;
 }

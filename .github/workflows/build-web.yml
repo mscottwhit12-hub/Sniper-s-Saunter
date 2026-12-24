@@ -1,4 +1,4 @@
-name: Build Web (Sniper on the island)
+name: Build Web (Sniper in the forest)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Sniper web build ${{ github.run_number }}
-          body: "Sniper on the island from ${{ github.sha }}. Unzip and serve index.html."
+          body: "Sniper in the forest from ${{ github.sha }}. Unzip and serve index.html."
           files: game.zip
           make_latest: "true"
 

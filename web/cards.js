@@ -1,0 +1,36 @@
+// Foliage cards: folded pieces of card with leaves cut out of them, as on the floating island (test-world/island2/tree.js).
+// makeCards(THREE, K) -> { leafMap, fernMap, crown(pads, palette, y0, y1, seed, cardSize), fern(fronds, seed) }
+// Each pad is [x, y, z, radius x, y, z, cards]. A solid dark core inside it (blob in wild.js) hides the gaps.
+function makeCards(THREE, K) {
+  const { lin, mix, mul, ss, lerp } = K, TAU = Math.PI * 2, V = (x, y, z) => new THREE.Vector3(x, y, z), C = {};
+  /* ---------- pictures: shape and shade are drawn apart, so cut edges never pick up a halo ---------- */
+  const ctx = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { willReadFrequently: true }); };
+  const blade = (P, x, y, a, L, W, s) => { for (const g of P) { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(L * .38, -W, L, 0); g.quadraticCurveTo(L * .38, W, 0, 0); g.fillStyle = g === P[1] ? '#fff' : `rgb(${s},${s},${s})`; g.fill(); if (g === P[0]) { g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(L * .38, W, L, 0); g.closePath(); g.fillStyle = 'rgba(60,70,60,.13)'; g.fill(); } g.restore(); } };
+  const texture = ([c, m], w, h) => { const a = c.getImageData(0, 0, w, h), b = m.getImageData(0, 0, w, h).data; for (let i = 0; i < b.length; i += 4) a.data[i + 3] = b[i + 3]; const t = new THREE.DataTexture(new Uint8Array(a.data.buffer), w, h, THREE.RGBAFormat); t.encoding = THREE.sRGBEncoding; t.generateMipmaps = true; t.anisotropy = 4; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+  { const S = 1024, H = S / 2, P = [ctx(S, S), ctx(S, S)], R = K.rng(7); P[0].fillStyle = '#c4c4c4'; P[0].fillRect(0, 0, S, S);   // four leaf clumps
+    for (let v = 0; v < 4; v++) { const ox = (v % 2) * H + H / 2, oy = (v >> 1) * H + H / 2; P[1].fillStyle = '#fff'; P[1].beginPath(); P[1].arc(ox, oy, H * .29, 0, 7); P[1].fill(); [[.25, 19, .23], [.19, 15, .24], [.1, 10, .23], [.02, 6, .2]].forEach(([r, n, L], j) => { for (let k = 0; k < n; k++) { const a = (k + R.r(-.4, .4)) / n * TAU, d = H * r * R.r(.85, 1.1), l = Math.min(H * L * R.r(.75, 1.2), H * .47 - d); blade(P, ox + Math.cos(a) * d, oy + Math.sin(a) * d, a + R.r(-.45, .45), l, l * R.r(.5, .72), Math.round(R.r(184, 218) + j * 7)); } }); }
+    C.leafMap = texture(P, S, S); }
+  { const W = 512, H = 256, P = [ctx(W, H), ctx(W, H)], R = K.rng(29); P[0].fillStyle = '#b8b8b8'; P[0].fillRect(0, 0, W, H);   // one fern frond, stem at the left, tip at the right
+    for (let k = 0; k < 25; k++) for (const q of [-1, 1]) { const u = k / 25, l = 116 * Math.pow(Math.sin(Math.PI * Math.min(1, .17 + u * .83)), .75) * R.r(.93, 1.05) + 5, x = 10 + u * (W - 34); blade(P, x, 128, q * lerp(1.32, .85, u), l, l * .155 + 3, Math.round(R.r(178, 214) + 22 * u)); }
+    blade(P, 2, 128, 0, W - 8, 9, 226); C.fernMap = texture(P, W, H); }
+  const geo = B => { const g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['color', 3], ['uv', 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(B[k], s)); g.setIndex([...Array(B.position.length / 3).keys()]); return g; }, buf = () => ({ position: [], normal: [], color: [], uv: [] });
+
+  C.crown = (pads, pal, y0, y1, seed, big = 1) => {
+    const B = buf(), R = K.rng(seed), [lo, mid, hi] = pal, UP = V(0, 1, 0), inside = (p, q) => Math.hypot((p.x - q[0]) / q[3], (p.y - q[1]) / q[4], (p.z - q[2]) / q[5]);
+    const card = (p, n, size, pad, droop) => { const t = V(R.r(-1, 1), R.r(-1, 1), R.r(-1, 1)).cross(n).normalize(), b = n.clone().cross(t), va = Math.floor(R() * 4), spin = R() * TAU, uo = (va % 2) * .5 + .25, vo = (va >> 1) * .5 + .25, rim = [];
+      for (let k = 0; k < 6; k++) { const a = k / 6 * TAU, s = size * (k % 2 ? R.r(.82, 1) : R.r(1.05, 1.4)); rim.push([p.clone().addScaledVector(t, Math.cos(a) * s).addScaledVector(b, Math.sin(a) * s).addScaledVector(n, -droop * size * (k % 2 ? R.r(1.2, 1.9) : R.r(.05, .6))), uo + Math.cos(a + spin) * .249, vo + Math.sin(a + spin) * .249]); }
+      const tint = mix(mid, R() < .5 ? hi : lo, R() * .25), top = [p.clone().addScaledVector(n, size * .1), uo, vo];
+      for (let k = 0; k < 6; k++) { const T = [top, rim[k], rim[(k + 1) % 6]], fn = T[1][0].clone().sub(T[0][0]).cross(T[2][0].clone().sub(T[0][0])).normalize();
+        for (const [q, uu, vv] of T) { const o = V((q.x - pad[0]) / pad[3], (q.y - pad[1]) / pad[4], (q.z - pad[2]) / pad[5]).normalize().multiplyScalar(.85).addScaledVector(fn, .22).normalize(), under = ss(-1, .55, (q.y - pad[1]) / pad[4]), c = mul(mix(mul(lo, .82), tint, .16 + .84 * under), .92 + .34 * ss(y0, y1, q.y)); B.position.push(q.x, q.y, q.z); B.normal.push(o.x, o.y, o.z); B.color.push(...c); B.uv.push(uu, vv); } } };
+    for (const pad of pads) { const [x, y, z, a, b, c, n] = pad, m = Math.cbrt(a * b * c);
+      for (let i = 0; i < n; i++) { const h = 1 - 2 * (i + .5) / n, th = i * 2.39996 + x * 9, s = Math.sqrt(1 - h * h), d = V(Math.cos(th) * s, h, Math.sin(th) * s), p = V(x + d.x * a * .86, y + d.y * b * .86, z + d.z * c * .86); if (pads.some(q => q !== pad && inside(p, q) < .68)) continue; card(p, V(d.x / a, d.y / b, d.z / c).normalize().addScaledVector(UP, h > -.3 ? .3 : 0).add(V(R.r(-.2, .2), R.r(-.2, .2), R.r(-.2, .2))).normalize(), big * m * (h > -.2 ? R.r(.42, .60) : R.r(.32, .44)), pad, h > 0 ? .34 : .2); }
+      const F = Math.round(n * .42); for (let i = 0; i < F; i++) { const th = (i + R.r(-.3, .3)) / F * TAU, h = R.r(-.55, .25), s = Math.sqrt(1 - h * h), p = V(x + Math.cos(th) * s * a * 1.02, y + h * b, z + Math.sin(th) * s * c * 1.02); if (pads.some(q => q !== pad && inside(p, q) < .85)) continue; card(p, V(Math.cos(th) * .7 + R.r(-.6, .6), R.r(-.1, .8), Math.sin(th) * .7 + R.r(-.6, .6)).normalize(), m * R.r(.24, .36), pad, .2); } }   // loose tufts break up the outline
+    return geo(B); };
+
+  // Fern: fronds arching out of one crown, each a strip folded along its stem.
+  const FERN = [lin('#3b7430'), lin('#6fa53e'), lin('#a8c95a')];
+  C.fern = (N, seed) => { const B = buf(), R = K.rng(seed), S = 5; for (let f = 0; f < N; f++) { const a = (f + R.r(-.25, .25)) / N * TAU, inner = f % 3 === 0, L = R.r(.5, .66) * (inner ? .85 : 1), up = inner ? 1.15 : R.r(.7, .95), w = L * .21, c = Math.cos(a), s = Math.sin(a), rows = [], j = R.r(.9, 1.08); let r = .02, y = .01; for (let i = 0; i <= S; i++) { const u = i / S, e = lerp(up, up - 1.75, u); if (i) { r += Math.cos(e) * L / S; y += Math.sin(e) * L / S; } const n = V(-Math.sin(e) * c, Math.cos(e), -Math.sin(e) * s); n.lerp(V(0, 1, 0), .5).normalize(); rows.push([-1, 0, 1].map(q => [[c * r - s * q * w, y + (q ? .035 * L : -.012), s * r + c * q * w], mul(mix(mix(FERN[0], FERN[1], ss(0, .45, u)), FERN[2], ss(.45, 1.1, u) * .7), j * (q ? 1 : .9)), .01 + u * .98, .5 + q * .48, n])); }
+      const put = q => { B.position.push(...q[0]); B.normal.push(q[4].x, q[4].y, q[4].z); B.color.push(...q[1]); B.uv.push(q[2], q[3]); }; for (let i = 0; i < S; i++) for (const q of [0, 1]) for (const v of [rows[i][q], rows[i][q + 1], rows[i + 1][q], rows[i][q + 1], rows[i + 1][q + 1], rows[i + 1][q]]) put(v); } return geo(B); };
+
+  return C;
+}

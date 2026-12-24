@@ -1,15 +1,14 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sniper on the island</title>
-<meta name="claude:search" content="Playable 3D cat game prototype. Walk a low-poly orange and white cat named Sniper around a small floating meadow island with a third-person follow camera: walk, run, sneak, jump onto rocks and the bench, sit, stretch, groom or nap. Keyboard, mouse and touch controls. Combines the rigged cat with the floating meadow island.">
+<title>Sniper in the forest</title>
+<meta name="claude:search" content="Playable 3D cat game prototype, point and click. Send a low-poly orange and white cat named Sniper around a sunny forest glade closed in by high stones: a flowing stream with a waterfall, a stone arch bridge, stepping stones, glowing glyph stones, ferns, flowers and leafy trees. He walks, runs, jumps and climbs by himself. Mouse or touch.">
 <link rel="stylesheet" href="font.css">
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:linear-gradient(#8fb4d6,#c9d3df 42%,#f1dccd 78%,#ead3c2);color:#2b2a22;font:16px/1.4 Fredoka,ui-rounded,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:0}
-canvas:active{cursor:grabbing}
+body{margin:0;background:linear-gradient(#b9d3bd,#86a56f 45%,#4d6d3a 78%,#35502b);color:#2b2a22;font:16px/1.4 Fredoka,ui-rounded,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer;outline:0}
 button{font:inherit;font-weight:500;color:inherit;min-height:44px;padding:0 12px;border:0;border-radius:7px;background:none;cursor:pointer}
 button:focus-visible{outline:3px solid #7a4a30;outline-offset:1px}
 [hidden]{display:none!important}
@@ -42,27 +41,20 @@ h3{margin:0 0 12px;font-size:22px}
 dl{font-size:17px;display:grid;grid-template-columns:auto 1fr;gap:9px 22px;margin:0}
 dt{font-weight:700;color:#ffd58a}dd{margin:0}
 .hint{font-weight:700;opacity:.6}
-#pad{display:none;position:fixed;left:22px;bottom:128px;width:124px;height:124px;border-radius:50%;background:#fff8ef88;touch-action:none}
-#nub{position:absolute;left:37px;top:37px;width:50px;height:50px;border-radius:50%;background:#4f6b34;pointer-events:none}
-#hop{display:none;position:fixed;right:24px;bottom:146px;width:84px;height:84px;border-radius:50%;background:#4f6b34;color:#fff;font-weight:700;font-size:18px;touch-action:none}
-@media(pointer:coarse){#pad,#hop{display:block}}
 </style></head><body>
-<canvas id="c" tabindex="0" aria-label="3D island with Sniper the cat. Move with W A S D or the arrow keys, drag to look around."></canvas>
-<div id="hud"><button id="hint" type="button" aria-haspopup="dialog" aria-expanded="false">Tab for options</button><p id="msg" role="status">Building the island…</p><p id="fps" hidden></p></div>
-<div id="pad" aria-hidden="true"><div id="nub"></div></div><button id="hop" type="button">Jump</button>
+<canvas id="c" tabindex="0" aria-label="3D forest glade with Sniper the cat. Click a spot to send him there, double-click to run, click Sniper himself for a pose. Drag to look around, scroll to zoom."></canvas>
+<div id="hud"><button id="hint" type="button" aria-haspopup="dialog" aria-expanded="false">Tab for options</button><p id="msg" role="status">Growing the forest…</p><p id="fps" hidden></p></div>
 <div id="menu" role="dialog" aria-modal="true" aria-labelledby="menuh" hidden><div id="panel">
 <h2 id="menuh">Paused</h2>
 <div class="page" id="main"><button type="button" data-t="resume">Resume <span class="hint">Tab</span></button><button type="button" data-t="settings">Settings</button><button type="button" data-t="save">Save</button><button type="button" data-t="load">Load</button><p id="note" role="status"></p></div>
 <div class="page" id="settings" hidden>
 <div id="tabs" role="tablist"><button type="button" role="tab" data-t="general" aria-selected="true">General</button><button type="button" role="tab" data-t="controls" aria-selected="false">Controls</button></div>
-<div class="tab" id="general" role="tabpanel"><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="blur" aria-pressed="false">Motion blur</button><button type="button" data-t="blue" aria-pressed="false">Blue sky</button><button type="button" data-t="showfps" aria-pressed="false">Show frame rate</button><button type="button" data-t="invert" aria-pressed="false">Invert look up/down</button><button type="button" data-t="look">Look speed <b id="speed">Normal</b></button><button type="button" data-t="home">Back to start</button></div>
+<div class="tab" id="general" role="tabpanel"><button type="button" data-t="cap" aria-pressed="false">Cap 30 fps</button><button type="button" data-t="fine" aria-pressed="false">Extra smooth edges</button><button type="button" data-t="motion" aria-pressed="false">Motion blur</button><button type="button" data-t="lite" aria-pressed="false">Lighter graphics</button><button type="button" data-t="showfps" aria-pressed="false">Show frame rate</button><button type="button" data-t="orbit" aria-pressed="false">Keep my camera angle</button><button type="button" data-t="invert" aria-pressed="false">Invert look up/down</button><button type="button" data-t="look">Look speed <b id="speed">Normal</b></button><button type="button" data-t="home">Back to start</button></div>
 <div class="tab" id="controls" role="tabpanel" hidden>
-<section><h3>Controller</h3><dl><dt>Left stick</dt><dd>walk, push fully to run</dd><dt>Right stick</dt><dd>look</dd><dt>A</dt><dd>jump</dd><dt>B</dt><dd>pounce</dd><dt>X</dt><dd>paw swipe</dd><dt>Y</dt><dd>sit</dd><dt>RT</dt><dd>run</dd><dt>LT</dt><dd>sneak</dd><dt>RB</dt><dd>stretch</dd><dt>LB</dt><dd>belly roll</dd><dt>L3</dt><dd>lie down</dd><dt>D-pad ◀ ▶</dt><dd>groom, meow</dd><dt>D-pad ▲ ▼</dt><dd>zoom</dd><dt>Back</dt><dd>curl up</dd><dt>Start</dt><dd>pause</dd></dl>
-</section><section><h3>Keyboard and mouse</h3><dl><dt>W A S D</dt><dd>walk</dd><dt>Shift</dt><dd>run</dd><dt>C</dt><dd>sneak</dd><dt>Space</dt><dd>jump</dd><dt>Drag, scroll</dt><dd>look, zoom</dd><dt>1 to 9</dt><dd>sit, lie down, stretch, groom, swipe, pounce, roll, curl up, meow</dd><dt>Tab</dt><dd>pause</dd></dl></section></div>
+<section><h3>Mouse</h3><dl><dt>Click</dt><dd>go there, jumping and climbing where needed</dd><dt>Double-click</dt><dd>run there</dd><dt>Click Sniper</dt><dd>sit, stretch, groom and more, a new one each click</dd><dt>Drag</dt><dd>look around</dd><dt>Scroll</dt><dd>zoom</dd><dt>Tab</dt><dd>pause</dd><dt>1 to 9</dt><dd>sit, lie down, stretch, groom, swipe, pounce, roll, curl up, meow</dd></dl></section><section><h3>Touch</h3><dl><dt>Tap</dt><dd>go there</dd><dt>Double-tap</dt><dd>run there</dd><dt>Tap Sniper</dt><dd>a pose, a new one each tap</dd><dt>Drag</dt><dd>look around</dd><dt>Pinch</dt><dd>zoom</dd></dl></section></div>
 <button type="button" data-t="main">Back <span class="hint">Esc</span></button></div>
 </div></div>
 <script src="vendor/three.min.js"></script>
-<script src="tree.js"></script><script src="island2.js"></script><script src="island-bake.js"></script><script src="grade.js"></script>
-<script src="tex.js"></script><script src="model.js"></script><script src="cat.js"></script>
-<script src="floor.js"></script><script src="coat.js"></script><script src="catlook.js"></script><script src="drive.js"></script><script src="game.js"></script>
+<script src="kit.js"></script><script src="land.js"></script><script src="stones.js"></script><script src="shade.js"></script><script src="cards.js"></script><script src="wild.js"></script><script src="air.js"></script><script src="grade.js"></script><script src="light.js"></script>
+<script src="model.js"></script><script src="cat.js"></script><script src="jumpup.js"></script><script src="floor.js"></script><script src="coatpng.js"></script><script src="coat.js"></script><script src="catlook.js"></script><script src="moves.js"></script><script src="drive.js"></script><script src="links.js"></script><script src="path.js"></script><script src="game.js"></script>
 </body></html>
