@@ -7,9 +7,18 @@ function makeDrive(THREE, Cat, J, model, floor, { up: UP = 125, down: DOWN = 170
   // Height under a point near him. Anything he cannot step onto counts as the level he is on.
   cat.ground = (x, z) => { const ref = cat.air ? cat.air.y0 + (cat.jyNow || 0) : D.ref, f = floor.at(x, z, ref); return f.wall || f.y === floor.VOID ? (cat.air ? floor.VOID : D.ref) : f.y; };
   cat.level = (x, z) => { const dx = x - cat.pos.x, dz = z - cat.pos.z, L = Math.hypot(dx, dz); return L < .01 ? D.ref : floor.march(cat.pos.x, cat.pos.z, dx / L, dz / L, L, D.ref).y; };
+  /* The roll carries him 62 cm to his right. He first turns on the spot to where the floor there is free and even; if it is nowhere, he only lies down.
+     Once he is over, he cannot stop half way: whatever comes next waits until he is down on the other side, and he hurries. */
+  const even = h => { const c = Math.cos(h), s = Math.sin(h), n = [0, 0, 0, 0, 0], pts = []; for (let u = -27; u <= 27; u += 9) { let y = D.ref; for (let w = -14; w <= 85; w += 9) { const f = floor.at(cat.pos.x + c * u + s * w, cat.pos.z - s * u + c * w, y); if (f.wall || Math.abs(f.y - y) > (w > -14 ? 6 : 14)) return false; y = f.y; pts.push([u, w - 35.5, y]); } }
+    for (const [u, w, y] of pts) { n[0] += y; n[1] += u * y; n[2] += w * y; n[3] += u * u; n[4] += w * w; } const m = n[0] / pts.length, a = n[1] / n[3], b = n[2] / n[4]; return Math.hypot(a, b) < .4 && pts.every(([u, w, y]) => Math.abs(y - m - a * u - b * w) < 5); };
+  const play = cat.play.bind(cat); let then;
+  D.rolling = () => !!(cat.act && cat.act.def.clip && cat.clip && cat.clip.act === cat.act && cat.clip.t > .25);
+  cat.play = k => { if (D.rolling()) { then = k; cat.clip.quick = true; return; } if (then !== undefined) { k = then; then = undefined; if (k === null) { cat.act = null; return; } }
+    if (!(Cat.ACTS[k] || {}).clip) return play(k); let aim; for (let i = 0; i < 19 && aim === undefined; i++) { const h = cat.head + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 9; if (even(h)) aim = h; }
+    if (aim === undefined) return play('lay'); play(k); cat.act.aim = aim; };
   // Leaves a pose. Out of the loaf his front paws come out from under him first (0.45 s), then he stands.
-  D.rise = () => { if (cat.act && cat.act.k === 'getup') return; if (cat.act && cat.p.fH > .5 && Cat.ACTS.getup) cat.play('getup'); else cat.act = null; };
-  let G = null; D.place = (x, z, head, ref) => { D.ref = floor.at(x, z, ref).y; cat.pos.set(x, 0, z); safe.copy(cat.pos); cat.head = head; cat.speed = 0; cat.air = cat.act = null; cat.tail = null; cat.gh = cat.gc = D.ref; for (const l of Cat.LEGS) { const f = cat.foot[l], t = cat.target(l); f.pos.set(t.x, cat.level(t.x, t.z) + f.home.y, t.z); f.yaw = head; f.gy = f.pos.y - f.home.y; f.mode = 'plant'; } cat.solve(0); if (G) { G.stop(); G.ready(); G.show(); } };
+  D.rise = () => { if (D.rolling()) { then = null; cat.clip.quick = true; return; } if (cat.act && cat.act.k === 'getup') return; if (cat.act && cat.p.fH > .5 && Cat.ACTS.getup) cat.play('getup'); else cat.act = null; };
+  let G = null; D.place = (x, z, head, ref) => { D.ref = floor.at(x, z, ref).y; cat.pos.set(x, 0, z); safe.copy(cat.pos); cat.head = head; cat.speed = 0; cat.air = cat.act = cat.clip = null; then = undefined; cat.tail = null; cat.gh = cat.gc = D.ref; for (const l of Cat.LEGS) { const f = cat.foot[l], t = cat.target(l); f.pos.set(t.x, cat.level(t.x, t.z) + f.home.y, t.z); f.yaw = head; f.gy = f.pos.y - f.home.y; f.mode = 'plant'; } cat.solve(0); if (G) { G.stop(); G.ready(); G.show(); } };
   const ray = (h, L) => floor.march(cat.pos.x, cat.pos.z, Math.cos(h), -Math.sin(h), L, D.ref);
   // How far the way is open at a heading, for his whole width.
   const wide = (h, L) => { let b = ray(h, L); const c = Math.cos(h), s = -Math.sin(h); for (const w of [-7, 7]) { const x = cat.pos.x - s * w, z = cat.pos.z + c * w, f = floor.at(x, z, D.ref); if (f.wall || Math.abs(f.y - D.ref) > 12) continue; const q = floor.march(x, z, c, s, L, f.y); if (q.k === 1 && q.d < b.d) b = q; } return b; };
@@ -27,7 +36,7 @@ function makeDrive(THREE, Cat, J, model, floor, { up: UP = 125, down: DOWN = 170
   const over = want => { if (!want.rail) return false; for (const u of [4, 7, 10]) { const f = floor.at(cat.pos.x + want.x * u, cat.pos.z + want.z * u, D.ref); if (!f.wall && Math.abs(f.y - D.ref) < 6) return true; } return false; };
   D.nudge = (x, z, y) => { const p = cat.pos; let b = D.ref, m = 1e9; for (const [h] of floor.spots(x, z)) if (Math.abs(h - y) < m) { m = Math.abs(h - y); b = h; } p.x = x; p.z = z; D.ref += Math.max(-1.2, Math.min(1.2, b - D.ref)); safe.copy(p); };
   const leap = cat.jump.bind(cat);
-  D.jump = () => { if (cat.air) return false; if (G.hop()) return true; const v = cat.speed, xc = v > 30 ? v * .18 : v * .14 - 2.5, all = []; for (let d = Math.max(36, 4 * Math.ceil((xc + (v > 30 ? 9 + v * .045 : 26)) / 4)); d <= (v > 200 ? 240 : 170); d += 4) for (const y of land(d, cat.head)) all.push({ d, y, dy: y - D.ref });
+  D.jump = () => { if (cat.air) return false; if (D.rolling()) { D.rise(); return false; } if (G.hop()) return true; const v = cat.speed, xc = v > 30 ? v * .18 : v * .14 - 2.5, all = []; for (let d = Math.max(36, 4 * Math.ceil((xc + (v > 30 ? 9 + v * .045 : 26)) / 4)); d <= (v > 200 ? 240 : 170); d += 4) for (const y of land(d, cat.head)) all.push({ d, y, dy: y - D.ref });
     const near = wide(cat.head, 80), up = all.filter(q => q.dy > 11 && q.d <= 130), down = all.filter(q => q.dy < -14), flat = all.filter(q => Math.abs(q.dy) <= 14), hop = v > 200 ? 234 : v > 100 ? 110 : 66;
     const best = l => l.sort((a, b) => Math.abs(a.d - hop) - Math.abs(b.d - hop))[0]; let t;
     if (up.length && (near.k === 1 || up.some(q => q.d < 110))) t = up.sort((a, b) => a.d - b.d)[Math.min(1, up.length - 1)];
@@ -65,8 +74,10 @@ function makeDrive(THREE, Cat, J, model, floor, { up: UP = 125, down: DOWN = 170
 
   // want: { x, z } direction on the ground (length 0 to 1), run, sneak, rail (path.js: the line he has to keep to and how fast he may go), hold (stand exactly here)
   D.step = (dt, want) => {
+    if (D.rolling() && Math.hypot(want.x, want.z) > .15) { D.rise(); want = { x: 0, z: 0 }; }
     if (G.step(dt, want)) { safe.copy(cat.pos); return; }
     const go = Math.hypot(want.x, want.z), inp = { speed: 0, turn: 0 }, p = cat.pos;
+    if (cat.act && cat.act.aim !== undefined) { const e = wrap(cat.act.aim - cat.head); if (Math.abs(e) < .03) delete cat.act.aim; else if (cat.speed < 14) cat.head += clamp(e * 3, -1, 1) * 3 * dt; }
     if (!cat.air) {
       const here = ray(cat.head, 60), low = Math.min(here.low, floor.at(p.x, p.z, D.ref).ceil - D.ref) < 46; inp.stalk = !!want.sneak || low;
       if (want.rail) { // a planned way: the line is known to be open, so just keep to it

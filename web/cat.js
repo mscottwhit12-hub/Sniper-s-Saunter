@@ -109,7 +109,7 @@ class Cat {
   update(dt, inp) {
     if (this.headAt !== undefined && dt > 0 && !this.inStep) { let d = this.head - this.headAt; d = Math.atan2(Math.sin(d), Math.cos(d)); d = Math.abs(d) < .3 ? clamp(d / Math.min(dt, .05), -3, 3) : 0; this.push = d || this.push ? lerp(this.push || 0, d, Math.min(1, dt * 12)) : 0; if (Math.abs(this.push) < 1e-4) this.push = 0; }
     dt = Math.min(dt, .05); if (dt <= 0) return; if (dt > .018) { const n = Math.ceil(dt / .017); this.inStep = 1; for (let i = 0; i < n; i++) this.update(dt / n, inp); this.inStep = 0; return; } this.time += dt; const T = this.time, p = this.p;
-    if (this.act) this.act.t += dt;
+    if (this.act) this.act.t += dt; this.clipStep(dt);
     const still = this.act && this.act.def.still, down = !this.act && !this.air && (p.hy < -10 || p.cy < -12 || Math.abs(p.roll) > 30 || p.side > 40), wantV = still || this.air || down ? 0 : (inp.speed || 0), acc = wantV > this.speed ? 190 : 330;
     if (!this.air) this.speed += clamp(wantV - this.speed, -acc * dt, acc * dt); if (Math.abs(this.speed) < .5 && wantV === 0) this.speed = 0;
     const turnMax = lerp(1.5, 2.6, clamp(this.speed / 100, 0, 1)), wantW = still || this.air ? 0 : clamp(inp.turn || 0, -1, 1) * (this.speed > 3 ? turnMax : 0);
@@ -334,8 +334,37 @@ class Cat {
       for (const [n, from, push] of [['Haunch_', I['Femur_' + s], 1.7], ['Flank_', I.Hips, .9]]) { const h = I[n + s]; this.setBone(h, this.at(from, this.h0[h]).addScaledVector(lat, push), this.R[from].clone()); } }
     this.tailStep(dt, H);
     if (this.pw > 0 && this.pk) this.applyPose(H);
-    this.help();
+    this.help(); if (this.clip) this.clipPose();
   }
+  /* ---------- a movement worked out beforehand (model.roll, from animation/roll) ----------
+     The clip holds his bones from standing to lying (LAY), and it carries him over the floor. It starts once he stands still, takes over within .2 s, and hands him back to the solver lying down. */
+  clipData() {
+    const C = this.M.roll; if (!C || C.Q) return C; const raw = s => { const t = typeof atob === 'function' ? atob(s) : Buffer.from(s, 'base64').toString('latin1'), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u.buffer; };
+    C.Q = new Int16Array(raw(C.q)); C.X = new Int16Array(raw(C.p)); C.V = new Uint16Array(raw(C.v)); C.B = new Uint8Array(raw(C.b)); C.O = new Int8Array(raw(C.o)); return C;
+  }
+  clipStep(dt) {
+    const a = this.act, C = this.clipData(); let c = this.clip;
+    if (a && a.def.clip && C) {
+      if (!c || c.act !== a) { const p = this.p; if (a.aim !== undefined || this.speed || this.air || Math.abs(p.hy) > 1.5 || Math.abs(p.cy) > 1.5 || Math.abs(p.flex) > 8 || p.tw > .05 || p.fH > .02 || LEGS.some(l => this.foot[l].mode !== 'plant')) { a.t = 0; return; } c = this.clip = { act: a, t: 0, w: 0, x: this.pos.x, z: this.pos.z, h: this.head }; }
+      c.v = lerp(c.v || 1, c.quick ? 3 : 1, Math.min(1, dt * 10)); c.t = Math.min(C.end, c.t + dt * c.v); a.t = c.t;   // quick: he is wanted elsewhere
+       c.w = Math.min(1, c.w + dt / .2);
+      const [x, z, yaw] = this.clipPath(C, c.t), k = Math.cos(c.h), s = Math.sin(c.h); this.pos.x = c.x + k * x + s * z; this.pos.z = c.z - s * x + k * z; this.head = this.headAt = c.h + yaw;
+      if (c.t > .25) for (const l of LEGS) { const F = this.foot[l], to = this.target(l); to.y = this.level(to.x, to.z) + F.home.y; F.pos.copy(to); F.from.copy(to); F.yaw = this.head; F.mode = 'plant'; F.curl = 0; F.gy = to.y - F.home.y; }   // under the clip the solver already lies where it will take over
+    } else if (c) { c.w -= dt / .3; if (c.w <= 0) this.clip = null; }
+  }
+  clipPath(C, t) { const u = clamp(t * C.hz, 0, C.path.length - 1), i = Math.min(C.path.length - 2, u | 0), f = u - i; return C.path[i].map((a, k) => lerp(a, C.path[i + 1][k], f)); }
+  clipPose() {
+    const c = this.clip, C = this.clipData(), n = C.bones.length, N = C.Q.length / 4 / n, u = clamp(c.t * C.hz, 0, N - 1), i = Math.min(N - 2, u | 0), f = u - i, at = [Math.max(0, i - 1), i, i + 1, Math.min(N - 1, i + 2)], w4 = [f * (-.5 + f * (1 - .5 * f)), 1 + f * f * (-2.5 + 1.5 * f), f * (.5 + f * (2 - 1.5 * f)), f * f * (-.5 + .5 * f)], w = ss(c.w), H = new Q4().setFromAxisAngle(AY, c.h), P = v3(), q = new Q4();
+    /* the floor under him as a plane, so that on a slope he rolls along it */
+    const g = (x, z) => this.level(this.pos.x + x, this.pos.z + z) || 0, gx = clamp((g(9, 0) - g(-9, 0)) / 18, -.5, .5), gz = clamp((g(0, 9) - g(0, -9)) / 18, -.5, .5), y0 = (g(9, 0) + g(-9, 0) + g(0, 9) + g(0, -9)) / 4, lean = c.lean || (c.lean = [gx, gz, y0]); lean[0] += (gx - lean[0]) * .15; lean[1] += (gz - lean[1]) * .15; lean[2] += (y0 - lean[2]) * .3;
+    const T = new Q4().setFromUnitVectors(AY, v3(-lean[0], 1, -lean[1]).normalize()), M = T.clone().multiply(H), o = v3(this.pos.x, lean[2], this.pos.z), old = this.R.map(r => r.clone());
+    for (let j = 0; j < n; j++) { const b = C.bones[j]; let a = [0, 0, 0, 0, 0, 0, 0]; for (let k = 0; k < 4; k++) { const e = (at[k] * n + j), W = w4[k]; for (let m = 0; m < 4; m++) a[m] += W * C.Q[e * 4 + m]; for (let m = 0; m < 3; m++) a[4 + m] += W * C.X[e * 3 + m] / 200; }
+      q.set(a[0], a[1], a[2], a[3]).normalize().premultiply(M); P.set(a[4], a[5], a[6]).applyQuaternion(H); P.x += c.x - o.x; P.z += c.z - o.z; P.applyQuaternion(T).add(o); this.P[b].lerp(P, w); this.R[b].slerp(q, w); }
+    this.help(); if (!this.act || !this.act.def.clip) return; if (c.w >= 1) { if (this.tail) { const b = this.I.Tail_01; for (let k = 0; k < 12; k++) this.tail[k].copy(this.P[b + k]); this.tail[12].copy(this.at(b + 11, this.t0[b + 11])); for (const v of this.tv) v.set(0, 0, 0); } }
+  }
+  /* the skin's own numbers while a clip plays: only the lying shape fades in at the end */
+  clipSkin(p) { const c = this.clip, C = this.clipData(), k = ss((c.t - C.lay[0]) / C.lay[1]), w = ss(c.w), q = { ...p }; for (const n of ['shL', 'shR', 'fG', 'fC', 'fL', 'fJ', 'fK', 'LFt', 'RFt']) q[n] = p[n] * (1 - w); for (const [n, v] of [['fH', LAY.fH], ['LFf', LAY.LFf], ['RFf', LAY.RFf], ['LHf', LAY.LHf], ['RHf', LAY.RHf]]) q[n] = lerp(p[n], v * k, w); return q; }
+  clipFlesh(O) { const c = this.clip, C = this.clipData(), n = C.V.length, N = C.O.length / 3 / n, u = clamp(c.t * C.oz, 0, N - 1), i = Math.min(N - 2, u | 0), f = u - i, w = ss(c.w) * C.os, v = v3(), A = i * n * 3, B = A + n * 3; for (let j = 0; j < n; j++) { const e = j * 3; v.set(lerp(C.O[A + e], C.O[B + e], f), lerp(C.O[A + e + 1], C.O[B + e + 1], f), lerp(C.O[A + e + 2], C.O[B + e + 2], f)).multiplyScalar(w).applyQuaternion(this.R[C.B[j]]); const q = C.V[j] * 3; O[q] += v.x; O[q + 1] += v.y; O[q + 2] += v.z; } }
   /* front paw folded in under the chest. TUCK holds the four joint turns (bend, sideways, twist) and all of them lie inside LIMITS and REIN: forearm forward along the floor and turned palm-inward,
      wrist bent the way a wrist bends, toes curled. Blended joint by joint from where the ordinary solver left the leg. */
   tuck(F, w) {
@@ -562,7 +591,8 @@ class Cat {
     for (let i = 0; i < this.n; i++) { const s = V[i * 3 + 2] < 0 ? -1 : 1, d = v3(V[i * 3], V[i * 3 + 1], V[i * 3 + 2] * s).sub(c), r = d.length(); if (r > e.RE + .75) continue; const a = d.dot(hz), b = d.dot(up), f = d.dot(ax); if (f < .1 || r < e.RE - .12) continue; const el = Math.atan2(b, f) / D, w = (1 - ss((r - e.RE - .3) / .45)) * (1 - ss((Math.abs(a) - 1.0) / .5)); if (w < .02) continue; const u = el > 0 ? w * (1 - ss((el - 44) / 40)) : -w * (1 - ss((-el - 36) / 30)); this.lids.push([i, s, u]); }
     this.eyeC = [v3(e.eye[0], e.eye[1], -e.eye[2]), c]; this.eyeH = hz; this.RE = e.RE;
   }
-  skin() {
+  skin() { if (!this.clip) return this.skinned(); const p = this.p; this.p = this.clipSkin(p); try { return this.skinned(); } finally { this.p = p; } }
+  skinned() {
     const M_ = this.M;
     const n = this.n, nb = this.nb, m = new Float32Array(nb * 12), V = this.rest, wi = this.M.wi, ww = this.M.ww, S = this.a.slice(), mt = new THREE.Matrix4();
     for (let b = 0; b < nb; b++) { mt.makeRotationFromQuaternion(this.R[b]); const e = mt.elements, h = this.h0[b], P = this.P[b]; for (let r = 0; r < 3; r++) { m[b * 12 + r * 4] = e[r]; m[b * 12 + r * 4 + 1] = e[4 + r]; m[b * 12 + r * 4 + 2] = e[8 + r]; m[b * 12 + r * 4 + 3] = P.getComponent(r) - (e[r] * h.x + e[4 + r] * h.y + e[8 + r] * h.z); } }
@@ -577,6 +607,7 @@ class Cat {
     if (this.mush) { const sm = this.smooth(S), F = this.frames(sm), d = this.del; for (let i = 0; i < n; i++) { const q = i * 3, f = i * 9, w = free * this.mask[i] * (this.sat ? 1 - this.sat[i] : 1); if (!w) continue; const v = [0, 1, 2].map(k => sm[q + k] + d[q] * F[f + k] + d[q + 1] * F[f + 3 + k] + d[q + 2] * F[f + 6 + k] - S[q + k]), l = Math.hypot(...v), c = w / Math.sqrt(1 + (l / this.slip) ** 2); for (let k = 0; k < 3; k++) O[q + k] = S[q + k] + c * v[k]; } }
     /* small hand-overs of skin where a pose presses two parts together: offsets kept in one bone's frame, faded in with the pose */
     const fx = M_.fix; if (fx) for (const k in fx) { const f = fx[k], arm = k === 'fT' || k === 'fS', w = free * (arm ? ss(this.p.fH) : k === 'sit' ? Math.min(ss((this.p.shL - .3) / .7), ss((this.p.shR - .3) / .7)) : ss(this.p[k])); if (w < .001) continue; const tk = arm ? [ss(this.p.LFt), ss(this.p.RFt)] : 0; for (let j = 0; j < f.v.length; j++) { const q = f.v[j] * 3, d = j * 3, e = f.b[j] * 12, z = V[q + 2]; let u = w; if (arm) { const h = z < -.3 ? tk[0] : z > .3 ? tk[1] : (tk[0] + tk[1]) / 2; u *= k === 'fT' ? h : 1 - h; } for (let r = 0; r < 3; r++) O[q + r] += u * (m[e + r * 4] * f.d[d] + m[e + r * 4 + 1] * f.d[d + 1] + m[e + r * 4 + 2] * f.d[d + 2]); } }
+    if (this.clip) this.clipFlesh(O);
     for (let i = 0; i < n; i++) { const q = i * 3; if (O[q + 1] > g0 + 8) continue; let g = this.ground(O[q], O[q + 2]) || 0; if (Math.abs(g - g0) > 6) g = g0; if (O[q + 1] < g - .25) O[q + 1] = g - .25; }
     return O;
   }
@@ -653,7 +684,10 @@ Cat.ACTS = {
   hiss: { still: 1, dur: 3.2, rate: 9, pose: t => ({ ...(t > .15 && t < 2.7 ? face('angry', { jy: 26 }) : { browDown: .6, splay: 30, earY: 20 }), hx: -5, hy: -8.5, cy: -6.5, flex: 24, side: 6, yaw: 4, nk: -10, hd: -4, hyaw: 10, tb: -16, tc: 30, ts: 30 * Math.sin(t * 9), ...both('Hf', .5), ...both('Hx', 3), LFx: 3, LFo: .7, RFo: .6, ...(t > .25 && t < 2.6 ? { RFy: 7.5, RFx: 7, RFc: .5 } : {}) }) },
   /* down into the loaf, over onto his right side, then nose and hind paws come together and the upper paws drop in front of him */
   sleep: { still: 1, rate: 3.2, pose: t => t < 1 ? LIE : CURL },
-  roll: { still: 1, dur: 7, next: 'loaf', rate: 4, pose: t => { if (t < .8) return LIE; const on = t < 5.6, w = Math.sin(t * 2.6), r = on ? 150 + 13 * w : 20; return { hy: -15.6, cy: -15.4, flex: 10, side: 14 * w, roll: r, twist: 14 * w, hb: on ? .85 : 0, nk: on ? -4 : 0, hd: on ? 14 : 0, hyaw: 16 * w, tb: 4, tc: 10, ty: 14, ts: 46 * w, smile: on ? 1 : .4, squint: .8, browUp: .4, lid: .3, ear: .1, stiff: .7, ...both('Hb', on ? 1 : .5), ...both('Fb', on ? 1 : .5), LHx: 6 + 2 * w, RHx: 5 - 2 * w, LHy: 5 + 2 * w, RHy: 4 - 3 * w, LFx: 3 + 2 * w, RFx: 2 - 2 * w, LFy: 7.5, RFy: 6, LFc: .8, RFc: .65, LHo: .6, RHo: .6 }; } }
+  /* over his shoulder onto his side, across his back and up on the other side. The body comes from model.roll, worked out from his weight (animation/roll); here are only his face and where it ends */
+  roll: { still: 1, clip: 1, dur: 5.58, next: 'lay', rate: 5, pose: t => {
+    const slow = Math.max(0, Math.sin((t - 1.9) * 3.1)), f = t < .15 ? {} : t < .95 ? { squint: .3, lid: .15 } : t < 1.25 ? { squint: 1, lid: .7, smile: .3 } : t < 1.9 ? { smile: .6, squint: .5, lid: .25 } : t < 4 ? { smile: 1, squint: .7, browUp: .4, lid: .2 + .6 * slow * slow } : t < 4.9 ? { wide: .35, browUp: .3, smile: .3 } : { lid: .1, browUp: .5, smile: .3 };
+    return t < .25 ? f : { ...LAY, lid: 0, browUp: 0, smile: 0, ...f }; } }
 };
 Cat.FACES = FACES; Cat.TONGUE = ['tongue', 'tUp', 'tSide', 'tCup']; Cat.MUSCLES = MUSCLES; Cat.REIN = REIN; Cat.LIMITS = LIMITS; Cat.REST = REST; Cat.SIT = SIT; Cat.LOAF = LOAF; Cat.LAY = LAY; Cat.LIE = LIE; Cat.TUCK = TUCK; Cat.WRAP = WRAP; Cat.GROOM = GROOM; Cat.WASH = WASH; Cat.LEGS = LEGS; Cat.gaitAt = gaitAt; return Cat;
 });

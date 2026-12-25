@@ -41,7 +41,7 @@ const ring = (() => { const N = 48, g = new THREE.BufferGeometry(), P = new Floa
   const lay = R => { const w = at.run ? 3.8 : 2.9; for (let i = 0; i < N; i++) { const c = Math.cos(i / N * 2 * Math.PI), q = Math.sin(i / N * 2 * Math.PI); for (let k = 0; k < 3; k++) { const d = R + (k - 1) * w, x = at.x + c * d, z = at.z + q * d, f = floor.at(x, z, at.y), y = f.wall || Math.abs(f.y - at.y) > 14 ? at.y : f.y; P.set([x * .01, (y + 1.4) * .01, z * .01], (i * 3 + k) * 3); } } g.attributes.position.needsUpdate = true; };
   return { at, meshes: [solid, ghost], show(p, run) { Object.assign(at, { x: p.x, y: p.y, z: p.z, run, born: at.t }); }, tick(dt, on) { at.t += dt; at.on += ((on ? 1 : 0) - at.on) * ease(on ? 14 : 5, dt); group.visible = at.on > .02; if (!group.visible) return; const a = Math.min(1, (at.t - at.born) / .35), pop = 1 - (1 - a) ** 3; lay((still ? 11 : 20 - 9 * pop + .7 * Math.sin(at.t * 4)) * (.6 + .4 * at.on)); for (const m of group.children) { m.material.color.setRGB(...(at.run ? [1, .72, .3] : [1, .97, .86])); m.material.opacity = (m === solid ? .95 : .3) * at.on; } } }; })();
 for (const m of ring.meshes) m.material.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>', shade.PACK); };
-const ACTS = [['sit', 'Sit'], ['loaf', 'Lie down'], ['stretch', 'Stretch'], ['groom', 'Groom'], ['swipe', 'Paw swipe'], ['pounce', 'Pounce'], ['roll', 'Belly roll'], ['sleep', 'Curl up'], ['meow', 'Meow']], TURN = ['sit', 'groom', 'stretch', 'meow', 'roll', 'lay', 'loaf', 'swipe', 'sleep', 'pounce'];
+const ACTS = [['sit', 'Sit'], ['loaf', 'Lie down'], ['stretch', 'Stretch'], ['groom', 'Groom'], ['swipe', 'Paw swipe'], ['pounce', 'Pounce'], ['roll', 'Belly roll'], ['sleep', 'Curl up'], ['meow', 'Meow']], TURN = ['sit', 'groom', 'stretch', 'meow', 'roll', 'loaf', 'swipe', 'sleep', 'pounce'];
 let idle = 0, turn = 0; const act = k => { path.stop(); if (cat.air || drive.moves.busy) return; idle = 0; if (cat.act && cat.act.k === k) drive.rise(); else cat.play(k); };
 const ray = new THREE.Raycaster(), spot = new THREE.Vector2(), P0 = new THREE.Vector3(), P1 = new THREE.Vector3(); let last1 = null;
 const onCat = () => { P0.copy(cat.P[0]).multiplyScalar(.01); P1.copy(cat.P[cat.I.Head]).multiplyScalar(.01); return ray.ray.distanceSqToSegment(P0, P1) < .115 ** 2; };
@@ -56,16 +56,21 @@ const home = () => { path.stop(); drive.place(-10, 400, 1.62, land.H(-.1, 4) * 1
 const on = { fine: true, motion: !still, lite: false, cap: false, showfps: false, invert: false, orbit: false }, SPEEDS = [['Slow', .6], ['Normal', 1], ['Fast', 1.6]]; let speed = 1, paused = false;
 for (const k in on) try { const v = localStorage.getItem('forest-' + k); if (v !== null) on[k] = v === '1'; } catch (e) {}
 try { const v = localStorage.getItem('forest-look'); if (v !== null && SPEEDS[+v]) speed = +v; } catch (e) {}
+// Resolution: lines drawn along the shorter side of the window. 0 = Auto, the screen's own, which `pace` may lower.
+const SIZES = [0, 480, 720, 1080]; let res = 0;
+try { const v = +localStorage.getItem('forest-res'); if (SIZES.includes(v)) res = v; } catch (e) {}
 // Extra smooth settles edges over several frames (grade.js) and draws the picture larger where the machine can afford it.
 // When frames come too slowly, `ease off` goes down STEPS one at a time. Edges stay settled on every step, and nothing is ever drawn below one dot per screen pixel.
 const STEPS = (innerWidth < 700 || ratio >= 1.5 ? [{ k: 1.2 }, { k: 1 }] : [{ k: 1.25 }, { k: 1 }]).concat({ k: 1, grass: .7 }, { k: 1, grass: .5 }, { k: 1, grass: .5, ao: false }, { k: 1, grass: .5, ao: false, low: .8 }, { k: 1, grass: .5, ao: false, low: .6 }), PLAIN = STEPS.findIndex(s => s.k === 1);
 const Q = { at: 0, bad: 0, good: 0, rest: 3, from: 0, aim: 0, wait: 10, tried: false };
 // Called once a second with the frame rate. Slow for 2 seconds: one step down. Smooth for `wait` seconds: one step back up, and if that turns out too much, the next try waits three times as long.
 // If drawing far fewer dots did not help at all, the graphics card is not what holds the frames back (a 30 fps screen, battery saver): then go back to full quality and accept that rate.
+// With a resolution picked by hand, only the steps that leave it alone are used: fewer plants and no ambient shading.
+const first = () => res ? PLAIN : 0, final = () => res ? STEPS.findIndex(s => s.low) - 1 : STEPS.length - 1;
 const pace = f => { if (Q.rest > 0) { Q.rest--; return; } const aim = Q.aim || (on.cap ? 27 : 45), go = n => { Q.at = n; Q.bad = Q.good = 0; Q.rest = 1; apply(); };
-  if (f < aim) { Q.good = 0; if (++Q.bad < 2) return; if (!Q.from) Q.from = f; if (Q.tried) { Q.tried = false; Q.wait = Math.min(600, Q.wait * 3); } else if (Q.at === PLAIN && f < Q.from * 1.1) { Q.aim = f * .85; Q.from = 0; go(0); return; } if (Q.at < STEPS.length - 1) go(Q.at + 1); }
-  else { Q.bad = 0; if (++Q.good < Q.wait) return; Q.tried = false; Q.from = 0; if (Q.at) { Q.tried = true; go(Q.at - 1); } else Q.good = 0; } };
-const apply = () => { const q = STEPS[on.lite ? Math.max(Q.at, PLAIN) : Q.at]; wild.density = on.lite ? .4 : q.grass || 1; grade.ao = !on.lite && q.ao !== false; grade.steady = on.fine; ratio = Math.min(sharp, Math.max(1, sharp * (q.low || 1))); if (r.getPixelRatio() !== ratio) r.setPixelRatio(ratio); grade.motion = on.motion && !on.lite; grade.scale = on.fine && !on.lite ? q.k : 1; size(); $('#fps').hidden = !on.showfps; $('#speed').textContent = SPEEDS[speed][0]; for (const k in on) $(`[data-t=${k}]`).setAttribute('aria-pressed', on[k]); };
+  if (f < aim) { Q.good = 0; if (++Q.bad < 2) return; if (!Q.from) Q.from = f; if (Q.tried) { Q.tried = false; Q.wait = Math.min(600, Q.wait * 3); } else if (Q.at === (res ? final() : PLAIN) && f < Q.from * 1.1) { Q.aim = f * .85; Q.from = 0; go(first()); return; } if (Q.at < final()) go(Q.at + 1); }
+  else { Q.bad = 0; if (++Q.good < Q.wait) return; Q.tried = false; Q.from = 0; if (Q.at > first()) { Q.tried = true; go(Q.at - 1); } else Q.good = 0; } };
+const apply = () => { if (res) Q.at = clamp(Q.at, PLAIN, final()); const q = STEPS[on.lite ? Math.max(Q.at, PLAIN) : Q.at]; wild.density = on.lite ? .4 : q.grass || 1; grade.ao = !on.lite && q.ao !== false; grade.steady = on.fine; ratio = res ? (res + .5) / Math.max(1, Math.min(innerWidth, innerHeight)) : Math.min(sharp, Math.max(1, sharp * (q.low || 1))); if (r.getPixelRatio() !== ratio) r.setPixelRatio(ratio); grade.motion = on.motion && !on.lite; grade.scale = on.fine && !on.lite && !res ? q.k : 1; size(); $('#fps').hidden = !on.showfps; $('#speed').textContent = SPEEDS[speed][0]; $('#res').textContent = res ? res + 'p' : 'Auto'; for (const k in on) $(`[data-t=${k}]`).setAttribute('aria-pressed', on[k]); };
 // Pause menu: Tab (or the reminder, for touch screens) opens it. The cat and the forest hold still behind it.
 const menu = $('#menu'), hint = $('#hint'), HINT = matchMedia('(pointer: coarse)').matches ? 'Options' : 'Tab for options';
 const buttons = () => [...menu.querySelectorAll('button')].filter(b => !b.closest('[hidden]'));
@@ -83,6 +88,7 @@ menu.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; co
   else if (t === 'main') page('main', 'settings');
   else if (t === 'save' || t === 'load') $('#note').textContent = `${t === 'save' ? 'Saving' : 'Loading'} isn't ready yet.`; // placeholders for now
   else if (t === 'home') { home(); pause(false); }
+  else if (t === 'res') { res = SIZES[(SIZES.indexOf(res) + 1) % SIZES.length]; save('res', res); Object.assign(Q, { at: 0, bad: 0, good: 0, rest: 1, from: 0, aim: 0, wait: 10, tried: false }); apply(); }
   else if (t === 'look') { speed = (speed + 1) % SPEEDS.length; save('look', speed); apply(); }
   else { on[t] = !on[t]; if (t === 'fine' || t === 'lite' || t === 'cap') Object.assign(Q, { at: 0, bad: 0, good: 0, rest: 1, from: 0, aim: 0, wait: 10, tried: false }); save(t, on[t] ? '1' : '0'); apply(); } };
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return;
