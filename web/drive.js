@@ -7,6 +7,8 @@ function makeDrive(THREE, Cat, J, model, floor, { up: UP = 125, down: DOWN = 170
   // Height under a point near him. Anything he cannot step onto counts as the level he is on.
   cat.ground = (x, z) => { const ref = cat.air ? cat.air.y0 + (cat.jyNow || 0) : D.ref, f = floor.at(x, z, ref); return f.wall || f.y === floor.VOID ? (cat.air ? floor.VOID : D.ref) : f.y; };
   cat.level = (x, z) => { const dx = x - cat.pos.x, dz = z - cat.pos.z, L = Math.hypot(dx, dz); return L < .01 ? D.ref : floor.march(cat.pos.x, cat.pos.z, dx / L, dz / L, L, D.ref).y; };
+  // Leaves a pose. Out of the loaf his front paws come out from under him first (0.45 s), then he stands.
+  D.rise = () => { if (cat.act && cat.act.k === 'getup') return; if (cat.act && cat.p.fH > .5 && Cat.ACTS.getup) cat.play('getup'); else cat.act = null; };
   let G = null; D.place = (x, z, head, ref) => { D.ref = floor.at(x, z, ref).y; cat.pos.set(x, 0, z); safe.copy(cat.pos); cat.head = head; cat.speed = 0; cat.air = cat.act = null; cat.tail = null; cat.gh = cat.gc = D.ref; for (const l of Cat.LEGS) { const f = cat.foot[l], t = cat.target(l); f.pos.set(t.x, cat.level(t.x, t.z) + f.home.y, t.z); f.yaw = head; f.gy = f.pos.y - f.home.y; f.mode = 'plant'; } cat.solve(0); if (G) { G.stop(); G.ready(); G.show(); } };
   const ray = (h, L) => floor.march(cat.pos.x, cat.pos.z, Math.cos(h), -Math.sin(h), L, D.ref);
   // How far the way is open at a heading, for his whole width.
@@ -68,10 +70,10 @@ function makeDrive(THREE, Cat, J, model, floor, { up: UP = 125, down: DOWN = 170
     if (!cat.air) {
       const here = ray(cat.head, 60), low = Math.min(here.low, floor.at(p.x, p.z, D.ref).ceil - D.ref) < 46; inp.stalk = !!want.sneak || low;
       if (want.rail) { // a planned way: the line is known to be open, so just keep to it
-        if (cat.act) cat.act = null; const e = wrap(Math.atan2(-want.z, want.x) - cat.head), loose = want.rail.slack > 5 && Math.abs(e) < 2.4 && !wide(cat.head, 34).k, k = clamp(1.25 - Math.abs(e) * 1.1, loose ? .3 : 0, 1);   // with room around him he walks round in a curve, otherwise he turns on the spot
+        if (cat.act) D.rise(); const e = wrap(Math.atan2(-want.z, want.x) - cat.head), loose = want.rail.slack > 5 && Math.abs(e) < 2.4 && !wide(cat.head, 34).k, k = clamp(1.25 - Math.abs(e) * 1.1, loose ? .3 : 0, 1);   // with room around him he walks round in a curve, otherwise he turns on the spot
         inp.turn = clamp(e * 3.2, -1, 1); inp.speed = Math.min(low ? 42 : want.run ? 260 : 95, want.rail.max) * k; if (cat.speed < 14 && Math.abs(e) > .05) cat.head += clamp(e * 3, -1, 1) * 3 * dt;
       } else if (go > .15) {
-        if (cat.act) cat.act = null;
+        if (cat.act) D.rise();
         const aim = Math.atan2(-want.z, want.x), L = 44 + cat.speed * .22; let best = 0, why = 0, first = wide(aim, L); why = first.k;
         if (first.k && !want.sneak && G.rimFor(aim, first.d)) { G.step(dt, want); safe.copy(cat.pos); return; }   // low enough to walk over
         if (first.k) { best = null; const g = D.side || 1; for (const o of [.3 * g, -.3 * g, .6 * g, -.6 * g, .95 * g, -.95 * g, 1.3 * g, -1.3 * g]) { if (first.k === 2 && Math.abs(o) > .7) break; if (!wide(aim + o, L).k) { best = o; D.side = Math.sign(o); break; } } }

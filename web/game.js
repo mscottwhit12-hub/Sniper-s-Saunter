@@ -5,7 +5,8 @@ const say = async t => { $('#msg').textContent = t; await new Promise(f => setTi
 const start = async () => {
 let r; try { r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch (e) {}
 if (!r || !r.capabilities.isWebGL2) { $('#msg').textContent = 'This browser has 3D graphics (WebGL 2) turned off, so the forest cannot be drawn.'; return; }
-let ratio = Math.min(devicePixelRatio, innerWidth < 700 ? 1.5 : 2); r.setPixelRatio(ratio); r.outputEncoding = THREE.LinearEncoding;
+const full = () => Math.min(devicePixelRatio, innerWidth < 700 ? 1.5 : 2); let sharp = full(), ratio = sharp;   // sharp: this screen's own resolution; ratio: what is drawn
+ r.setPixelRatio(ratio); r.outputEncoding = THREE.LinearEncoding;
 r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
 
 /* ---------- the glade ---------- */
@@ -18,7 +19,7 @@ await say('Growing the forest…');
 const wild = makeWild(THREE, K, land, shade, stones); scene.add(wild.group);
 await say('Filling the stream…');
 const air = makeAir(THREE, K, land, shade, stones, wild); scene.add(air.group);
-const solid = [ground, rocks, stone, wood], lightOk = shade.useLight(window.FOREST_LIGHT ? Uint8Array.from(atob(window.FOREST_LIGHT), c => c.charCodeAt(0)) : null, solid); if (!lightOk) console.warn('light.js does not match the scene: plain sky light is used. Run bake/run.js.');
+const solid = [ground, rocks, stone, wood, wild.bark], lightOk = shade.useLight(window.FOREST_LIGHT ? Uint8Array.from(atob(window.FOREST_LIGHT), c => c.charCodeAt(0)) : null, solid); if (!lightOk) console.warn('light.js does not match the scene: plain sky light is used. Run bake/run.js.');
 const sun = new THREE.DirectionalLight(shade.SUN.color, shade.SUN.power); sun.target.position.set(0, 0, -1); sun.position.copy(shade.SUN.dir).multiplyScalar(50).add(sun.target.position); sun.castShadow = true; sun.shadow.mapSize.setScalar(innerWidth < 700 || r.capabilities.maxTextureSize < 8192 ? 2048 : 4096); Object.assign(sun.shadow, { normalBias: .025, bias: -.0006, radius: 1.8 }); Object.assign(sun.shadow.camera, { left: -21, right: 21, top: 19, bottom: -19, near: 8, far: 90 }); scene.add(sun, sun.target);
 
 /* ---------- Sniper ---------- */
@@ -40,8 +41,8 @@ const ring = (() => { const N = 48, g = new THREE.BufferGeometry(), P = new Floa
   const lay = R => { const w = at.run ? 3.8 : 2.9; for (let i = 0; i < N; i++) { const c = Math.cos(i / N * 2 * Math.PI), q = Math.sin(i / N * 2 * Math.PI); for (let k = 0; k < 3; k++) { const d = R + (k - 1) * w, x = at.x + c * d, z = at.z + q * d, f = floor.at(x, z, at.y), y = f.wall || Math.abs(f.y - at.y) > 14 ? at.y : f.y; P.set([x * .01, (y + 1.4) * .01, z * .01], (i * 3 + k) * 3); } } g.attributes.position.needsUpdate = true; };
   return { at, meshes: [solid, ghost], show(p, run) { Object.assign(at, { x: p.x, y: p.y, z: p.z, run, born: at.t }); }, tick(dt, on) { at.t += dt; at.on += ((on ? 1 : 0) - at.on) * ease(on ? 14 : 5, dt); group.visible = at.on > .02; if (!group.visible) return; const a = Math.min(1, (at.t - at.born) / .35), pop = 1 - (1 - a) ** 3; lay((still ? 11 : 20 - 9 * pop + .7 * Math.sin(at.t * 4)) * (.6 + .4 * at.on)); for (const m of group.children) { m.material.color.setRGB(...(at.run ? [1, .72, .3] : [1, .97, .86])); m.material.opacity = (m === solid ? .95 : .3) * at.on; } } }; })();
 for (const m of ring.meshes) m.material.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <dithering_fragment>', shade.PACK); };
-const ACTS = [['sit', 'Sit'], ['loaf', 'Lie down'], ['stretch', 'Stretch'], ['groom', 'Groom'], ['swipe', 'Paw swipe'], ['pounce', 'Pounce'], ['roll', 'Belly roll'], ['sleep', 'Curl up'], ['meow', 'Meow']], TURN = ['sit', 'groom', 'stretch', 'meow', 'roll', 'loaf', 'swipe', 'sleep', 'pounce'];
-let idle = 0, turn = 0; const act = k => { path.stop(); if (cat.air || drive.moves.busy) return; idle = 0; cat.play(cat.act && cat.act.k === k ? null : k); };
+const ACTS = [['sit', 'Sit'], ['loaf', 'Lie down'], ['stretch', 'Stretch'], ['groom', 'Groom'], ['swipe', 'Paw swipe'], ['pounce', 'Pounce'], ['roll', 'Belly roll'], ['sleep', 'Curl up'], ['meow', 'Meow']], TURN = ['sit', 'groom', 'stretch', 'meow', 'roll', 'lay', 'loaf', 'swipe', 'sleep', 'pounce'];
+let idle = 0, turn = 0; const act = k => { path.stop(); if (cat.air || drive.moves.busy) return; idle = 0; if (cat.act && cat.act.k === k) drive.rise(); else cat.play(k); };
 const ray = new THREE.Raycaster(), spot = new THREE.Vector2(), P0 = new THREE.Vector3(), P1 = new THREE.Vector3(); let last1 = null;
 const onCat = () => { P0.copy(cat.P[0]).multiplyScalar(.01); P1.copy(cat.P[cat.I.Head]).multiplyScalar(.01); return ray.ray.distanceSqToSegment(P0, P1) < .115 ** 2; };
 const click = (cx, cy, when) => { const b = canvas.getBoundingClientRect(); idle = 0;
@@ -55,9 +56,16 @@ const home = () => { path.stop(); drive.place(-10, 400, 1.62, land.H(-.1, 4) * 1
 const on = { fine: true, motion: !still, lite: false, cap: false, showfps: false, invert: false, orbit: false }, SPEEDS = [['Slow', .6], ['Normal', 1], ['Fast', 1.6]]; let speed = 1, paused = false;
 for (const k in on) try { const v = localStorage.getItem('forest-' + k); if (v !== null) on[k] = v === '1'; } catch (e) {}
 try { const v = localStorage.getItem('forest-look'); if (v !== null && SPEEDS[+v]) speed = +v; } catch (e) {}
-// Extra smooth draws the picture larger and shrinks it. It starts at the best level and steps down if this machine cannot keep up.
-const LEVELS = innerWidth < 700 ? [1.2, 1] : ratio < 1.5 ? [2, 1.5, 1.25, 1] : [1.4, 1.2, 1]; let level = 0, rough = 0;
-const apply = () => { wild.density = on.lite ? .4 : 1; grade.ao = !on.lite; grade.motion = on.motion && !on.lite; grade.scale = on.fine && !on.lite ? LEVELS[level] : 1; size(); $('#fps').hidden = !on.showfps; $('#speed').textContent = SPEEDS[speed][0]; for (const k in on) $(`[data-t=${k}]`).setAttribute('aria-pressed', on[k]); };
+// Extra smooth settles edges over several frames (grade.js) and draws the picture larger where the machine can afford it.
+// When frames come too slowly, `ease off` goes down STEPS one at a time. Edges stay settled on every step, and nothing is ever drawn below one dot per screen pixel.
+const STEPS = (innerWidth < 700 || ratio >= 1.5 ? [{ k: 1.2 }, { k: 1 }] : [{ k: 1.25 }, { k: 1 }]).concat({ k: 1, grass: .7 }, { k: 1, grass: .5 }, { k: 1, grass: .5, ao: false }, { k: 1, grass: .5, ao: false, low: .8 }, { k: 1, grass: .5, ao: false, low: .6 }), PLAIN = STEPS.findIndex(s => s.k === 1);
+const Q = { at: 0, bad: 0, good: 0, rest: 3, from: 0, aim: 0, wait: 10, tried: false };
+// Called once a second with the frame rate. Slow for 2 seconds: one step down. Smooth for `wait` seconds: one step back up, and if that turns out too much, the next try waits three times as long.
+// If drawing far fewer dots did not help at all, the graphics card is not what holds the frames back (a 30 fps screen, battery saver): then go back to full quality and accept that rate.
+const pace = f => { if (Q.rest > 0) { Q.rest--; return; } const aim = Q.aim || (on.cap ? 27 : 45), go = n => { Q.at = n; Q.bad = Q.good = 0; Q.rest = 1; apply(); };
+  if (f < aim) { Q.good = 0; if (++Q.bad < 2) return; if (!Q.from) Q.from = f; if (Q.tried) { Q.tried = false; Q.wait = Math.min(600, Q.wait * 3); } else if (Q.at === PLAIN && f < Q.from * 1.1) { Q.aim = f * .85; Q.from = 0; go(0); return; } if (Q.at < STEPS.length - 1) go(Q.at + 1); }
+  else { Q.bad = 0; if (++Q.good < Q.wait) return; Q.tried = false; Q.from = 0; if (Q.at) { Q.tried = true; go(Q.at - 1); } else Q.good = 0; } };
+const apply = () => { const q = STEPS[on.lite ? Math.max(Q.at, PLAIN) : Q.at]; wild.density = on.lite ? .4 : q.grass || 1; grade.ao = !on.lite && q.ao !== false; grade.steady = on.fine; ratio = Math.min(sharp, Math.max(1, sharp * (q.low || 1))); if (r.getPixelRatio() !== ratio) r.setPixelRatio(ratio); grade.motion = on.motion && !on.lite; grade.scale = on.fine && !on.lite ? q.k : 1; size(); $('#fps').hidden = !on.showfps; $('#speed').textContent = SPEEDS[speed][0]; for (const k in on) $(`[data-t=${k}]`).setAttribute('aria-pressed', on[k]); };
 // Pause menu: Tab (or the reminder, for touch screens) opens it. The cat and the forest hold still behind it.
 const menu = $('#menu'), hint = $('#hint'), HINT = matchMedia('(pointer: coarse)').matches ? 'Options' : 'Tab for options';
 const buttons = () => [...menu.querySelectorAll('button')].filter(b => !b.closest('[hidden]'));
@@ -76,7 +84,7 @@ menu.onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; co
   else if (t === 'save' || t === 'load') $('#note').textContent = `${t === 'save' ? 'Saving' : 'Loading'} isn't ready yet.`; // placeholders for now
   else if (t === 'home') { home(); pause(false); }
   else if (t === 'look') { speed = (speed + 1) % SPEEDS.length; save('look', speed); apply(); }
-  else { on[t] = !on[t]; if (t === 'fine') level = rough = 0; save(t, on[t] ? '1' : '0'); apply(); } };
+  else { on[t] = !on[t]; if (t === 'fine' || t === 'lite' || t === 'cap') Object.assign(Q, { at: 0, bad: 0, good: 0, rest: 1, from: 0, aim: 0, wait: 10, tried: false }); save(t, on[t] ? '1' : '0'); apply(); } };
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'Tab' || e.code === 'Escape' && paused) { e.preventDefault(); if (e.repeat) return; hint.textContent = HINT; if (e.code === 'Escape') back(); else pause(!paused); return; }
   if (paused) { // arrows move between the buttons
@@ -105,7 +113,7 @@ const tick = dt => {
     if (go) C.pitch += ((.21 - .03 * C.run) - C.pitch) * ease(1.5, dt);
   }
 };
-const T = new THREE.Vector3(), dir = new THREE.Vector3(), F = new THREE.Vector3(), RESTS = ['sit', 'loaf', 'sleep', 'groom', 'roll'];
+const T = new THREE.Vector3(), dir = new THREE.Vector3(), F = new THREE.Vector3(), RESTS = ['sit', 'lay', 'loaf', 'sleep', 'groom', 'roll'];
 const follow = dt => {
   const hy = (cat.P[0].y + cat.P[cat.I.Spine_6].y) / 2; T.set(cat.pos.x, hy + 9, cat.pos.z); if (C.snap) { C.t.copy(T); C.now = C.dist; C.yawV = C.run = C.sneak = C.rest = 0; C.lead.set(0, 0); }
   const e = ease(9, dt); C.t.x += (T.x - C.t.x) * e; C.t.z += (T.z - C.t.z) * e; C.t.y += (T.y - C.t.y) * ease(cat.air || drive.moves.clip() ? 4 : 6, dt); // a looser hold in the air lets a jump read
@@ -117,9 +125,9 @@ const follow = dt => {
   const reach = still ? 0 : Math.min(30, cat.speed * .12); let lx = Math.cos(cat.head) * reach, lz = -Math.sin(cat.head) * reach; if (floor.solid(C.t.x + lx, C.t.y, C.t.z + lz)) lx = lz = 0;
   C.lead.x += (lx - C.lead.x) * ease(2.5, dt); C.lead.y += (lz - C.lead.y) * ease(2.5, dt); F.set(C.t.x + C.lead.x, C.t.y, C.t.z + C.lead.y);
   const fov = (cam.aspect < 1 ? 56 : 47) + 6 * C.run; if (Math.abs(cam.fov - fov) > .01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-  // Pull in when rock is in the way; if that is too close, look from higher up instead.
+  // Pull in when rock or a crown is in the way; if that is too close, look from higher up instead.
   const far = C.dist * Math.max(1, 1.05 / Math.sqrt(cam.aspect)) * (1 + .08 * C.run - .08 * C.sneak - .1 * C.rest), sy = Math.sin(C.yaw), cy = Math.cos(C.yaw);
-  const clear = pitch => { const cp = Math.cos(pitch); dir.set(-cy * cp, Math.sin(pitch), sy * cp); for (let d = 12; d < far; d += 4) for (const [u, v] of [[0, 0], [6, 0], [-6, 0], [0, -6]]) if (floor.solid(F.x + dir.x * d + sy * u, F.y + dir.y * d + v, F.z + dir.z * d + cy * u)) return Math.max(30, d - 6); return far; };
+  const clear = pitch => { const cp = Math.cos(pitch); dir.set(-cy * cp, Math.sin(pitch), sy * cp); for (let d = 12; d < far; d += 4) for (const [u, v] of [[0, 0], [6, 0], [-6, 0], [0, -6]]) if (floor.solid(F.x + dir.x * d + sy * u, F.y + dir.y * d + v, F.z + dir.z * d + cy * u) || !u && wild.leafy((F.x + dir.x * d) * .01, (F.y + dir.y * d + v) * .01, (F.z + dir.z * d) * .01)) return Math.max(30, d - 6); return far; };
   let up = 0, best = -1; for (let u = 0; C.pitch + u < 1.4; u += .2) { const d = clear(C.pitch + u); if (d > best + 8) { best = d; up = u; } if (d >= Math.min(95, far)) break; }
   C.lift = C.snap ? up : C.lift + (up - C.lift) * (1 - Math.exp(-dt * (up > C.lift ? 6 : 2))); const d = clear(C.pitch + C.lift);
   C.now += (d - C.now) * (d < C.now ? 1 - Math.exp(-dt * 18) : 1 - Math.exp(-dt * 3)); C.snap = false;
@@ -128,19 +136,19 @@ const follow = dt => {
 };
 let clock = 0;
 const draw = (dt = 0) => { const t = still ? 5 : clock; U.uT.value = t % 3600; look.update(cam); wild.update(cam, r.shadowMap.needsUpdate); air.update(t, cam); grade.render(scene, cam, dt); };
-const size = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); U.uPx.value = innerHeight * ratio * grade.scale / (2 * Math.tan(cam.fov * Math.PI / 360)); }; addEventListener('resize', size);
+const size = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); U.uPx.value = innerHeight * ratio * grade.scale / (2 * Math.tan(cam.fov * Math.PI / 360)); }; addEventListener('resize', () => { sharp = full(); apply(); });   // the window may have moved to a screen with other dots
 
-let last = 0, due = 0, count = 0, since = 0, slow = 0, notch = 0;
+let last = 0, due = 0, count = 0, since = 0;
 const loop = ms => {
   if (on.cap) { if (ms < due - 4) return; due = ms - due > 33 ? ms + 1000 / 30 : due + 1000 / 30; }
   const dt = clamp((ms - last) / 1000, 0, .05); last = ms; if (!paused) { clock += dt; tick(dt); } follow(paused ? 0 : dt); draw(paused ? 0 : dt); count++;
-  if (ms - since >= 1000) { const f = Math.round(count * 1000 / (ms - since)), ok = ms - since < 2000; if (since && ok) { $('#fps').textContent = `${f} frames per second` + (grade.scale > 1 ? `, drawn at ${grade.scale}×` : ''); if (grade.scale > 1) { slow = 0; rough = f < (on.cap ? 27 : 45) ? rough + 1 : 0; if (rough > 1) { rough = 0; level++; apply(); } } else slow = f < (on.cap ? 24 : 40) ? slow + 1 : 0; if (slow > 3) { slow = 0; if (wild.density > .5 && notch++ % 2) wild.density *= .7; else if (ratio > .8) { ratio = Math.max(.75, ratio * .78); r.setPixelRatio(ratio); size(); } } } count = 0; since = ms; } // when a machine cannot keep up, resolution and grass drop a notch in turn
+  if (ms - since >= 1000) { const f = Math.round(count * 1000 / (ms - since)), ok = ms - since < 2000; if (since && ok) { $('#fps').textContent = `${f} frames per second` + `, ${canvas.width} × ${canvas.height}` + (grade.scale > 1 ? `, drawn at ${grade.scale}×` : ''); if (!paused) pace(f); } count = 0; since = ms; }
 };
 await say('Letting the light in…');
 size(); apply(); home(); path.warm(); drive.moves.warm(); // set up the jumps while the page loads, not on the first press
 tick(.016); follow(.016); r.shadowMap.needsUpdate = true; draw();
 $('#msg').hidden = true; hint.textContent = HINT; canvas.focus();
-window.GAME = { THREE, K, land, stones, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
+window.GAME = { THREE, K, land, stones, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, Q, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
 if (!window.HOLD) r.setAnimationLoop(loop);
 };
 start().catch(e => { console.error(e); $('#msg').hidden = false; $('#msg').textContent = 'The forest could not be built: ' + e.message; });
