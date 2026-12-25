@@ -4,7 +4,7 @@
 // makeMoves(THREE, Cat, J, model, floor, D) -> { hop, step, show, v, busy }
 function makeMoves(THREE, Cat, J, M, floor, D) {
   const c = D.cat, V3 = THREE.Vector3, DEG = Math.PI / 180, ss = t => (t = Math.max(0, Math.min(1, t)), t * t * (3 - 2 * t)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-  const LOW = 24, REACH = 33.9, MAXH = 74, DROP = 105, FADE = .2, START = { up: .25, down: .3, climb: .02, letdown: .05 }, END = { up: 3.25, down: 3.05 }, SOON = { up: .55, down: .6, climb: .14, letdown: .16 }, FPS = innerWidthSmall() ? { jump: 30, climb: 40 } : { jump: 40, climb: 60 };
+  const LOW = 24, REACH = 33.9, MAXH = 74, DROP = 105, FADE = .2, START = { up: .25, down: .3, climb: .02, letdown: .05, pounce: .03 }, END = { up: 3.25, down: 3.05 }, SOON = { up: .55, down: .6, climb: .14, letdown: .16, pounce: .03 }, FPS = innerWidthSmall() ? { jump: 30, climb: 40, pounce: 40 } : { jump: 40, climb: 60, pounce: 60 };
   function innerWidthSmall() { return typeof innerWidth === 'number' && innerWidth < 700; }
   // edge = how far in front of him the edge is, end = where he stands afterwards, land = the stretch his paws use there, spots = where each paw comes down
   const WAYS = {
@@ -58,7 +58,7 @@ function makeMoves(THREE, Cat, J, M, floor, D) {
   /* ---------- working the movement out, a little per frame ---------- */
   let spare = null, maker = null, E = null; const same = (a, b) => a && b && a.kind === b.kind && Math.hypot(a.x - b.x, a.z - b.z) < 1 && Math.abs(wrap(a.head - b.head)) < .02;
   const beside = (g, late) => (x, z, y) => { const h = g(x, z); return h - y > (late && late() ? .5 : 6) ? -1e4 : h; };   // the tail hangs beside what he climbs off, it is not lifted onto it
-  const start = l => { if (E && E.l === l) return; const f = frame(l.x, l.z, l.head, l.hi, l.lo), g = (x, z) => f.h(x, z) - l.y; if (!spare) { spare = new Cat(M); spare.rnd = () => .5; } spare.tailGround = beside(g, () => l.kind === 'letdown' && spare.time > 1.1); const C = J.fit(l.kind, { H: l.H, d: l.off, s0: l.s0, s1: l.s1, fast: true, ground: g, level: rest(g) }), out = C.out = []; out.ready = 0; const T = J.timing(C), last = C.last || END[l.kind], fps = C.flight ? FPS.jump : FPS.climb; pace = { n: 0, t: 0 }; E = { l, f, out, T, last, fps, dur: T.of(last), C, made: false }; maker = J.bake(spare, C, fps); };
+  const start = l => { if (E && E.l === l) return; const f = frame(l.x, l.z, l.head, l.hi, l.lo), g = (x, z) => f.h(x, z) - l.y; if (!spare) { spare = new Cat(M); spare.rnd = () => .5; } spare.tailGround = l.kind === 'pounce' ? (x, z) => { const h = g(x, z); return h > 6 + (x < 0 ? Math.max(0, l.k0 * x) : Math.max(0, l.yb - l.ya)) ? -1e4 : h; } : beside(g, () => l.kind === 'letdown' && spare.time > 1.1); const C = l.kind === 'pounce' ? PO.fit({ dy: l.yb - l.ya, k0: l.k0, k1: l.k1, ground: g, level: rest(g) }) : J.fit(l.kind, { H: l.H, d: l.off, s0: l.s0, s1: l.s1, fast: true, ground: g, level: rest(g) }), out = C.out = []; out.ready = 0; const T = J.timing(C), last = C.last || END[l.kind], fps = FPS[l.kind] || (C.flight ? FPS.jump : FPS.climb); pace = { n: 0, t: 0 }; E = { l, f, out, T, last, fps, dur: T.of(last), C, made: false }; maker = J.bake(spare, C, fps); };
   let pace = { n: 0, t: 0 }; // frames made per second of play, to know when he can start without having to wait half way
   const soon = () => E.made || pace.t > .05 && E.out.ready > 8 && (Math.ceil(E.last * E.fps) - E.out.ready) / (pace.n / pace.t) < (E.dur - E.T.of(START[E.l.kind])) * .75;
   const work = (ms, dt) => { if (!E || E.made) return; const had = E.out.ready, need = Math.ceil((E.last + .05) * E.fps), until = performance.now() + ms; do { const q = maker.next(); if (q.done || E.out.ready > need) { E.made = true; maker = null; break; } } while (performance.now() < until); if (had && ms > 5) { pace.n += E.out.ready - had; pace.t += dt; } };
@@ -73,15 +73,40 @@ function makeMoves(THREE, Cat, J, M, floor, D) {
   // How fast he goes on after the jump or climb he is in (cm/s; 0 = he settles where he lands). With a speed, walking takes over as soon as his paws are down.
   X.onward = v => { if (clip && !clip.out2) clip.vo = v; };
   // Changed his mind before taking off.
-  X.quit = () => { if (go && !clip) go = null; };
+  X.quit = () => { wish = 0; if (go && !clip) go = null; if (clip && !clip.free && clip.l.kind === 'pounce') clip.cut = true; };
   // Get this ready ahead of time, so there is no wait at the edge.
   X.prepare = l => { if (go || clip && !clip.made || !l) return; near = l; start(l); };   // also while the jump before it is still playing
   X.hop = () => { if (go || clip || c.air) return true; if (near && !(reachable(near) && Math.abs(wrap(near.head - c.head)) < 1.1 && Math.hypot(near.x - c.pos.x, near.z - c.pos.z) < 85)) near = null; const l = near || find(); if (!l) return false; const d = Math.hypot(l.x - c.pos.x, l.z - c.pos.z); if (c.speed > 150 && d < c.speed * c.speed / 1500) return false; /* flat out and already on top of it: a running leap */ rim = null; go = { l, t: 0, wait: 0 }; c.act = null; start(l); return true; };
   // Builds the second cat that works out the jumps, and runs its code once so the first real jump does not stutter.
   X.warm = () => { const g = x => x > 34 ? 30 : 0; spare = new Cat(M); spare.rnd = () => .5; const C = J.fit('up', { H: 30, d: 0, s0: 0, s1: 0, fast: true, ground: g, level: g }); C.out = []; const q = J.bake(spare, C, FPS.jump); for (let i = 0; i < 40; i++) q.next(); spare.even(Float32Array.from(spare.skin()), spare.R); };
-  X.stop = () => { go = clip = rim = near = null; for (const l of Cat.LEGS) c.foot[l].aim = undefined; };
+  X.stop = () => { wish = 0; go = clip = rim = near = null; for (const l of Cat.LEGS) c.foot[l].aim = undefined; };
   const put = (F, x, z, hi) => { const q = floor.at(x, z, hi), g = q.y; F.pos.set(x, g + F.home.y, z); F.gy = g; F.mode = 'plant'; F.yaw = c.head; F.curl = 0; F.miss = 0; F.ph = undefined; F.att = 0; F.gr = null; F.q = null; F.nudge = F.spot = F.sw = 0; F.aim = undefined; };
   const spin = (e, dt) => { const to = Math.max(-3, Math.min(3, e * 6)), was = sv; sv = Math.abs(to) < Math.abs(was) ? to : was + Math.max(-16 * dt, Math.min(16 * dt, to - was)); c.head += Math.abs(sv * dt) > Math.abs(e) ? e : sv * dt; };
+
+  /* ---------- the pounce (pounce.js): one leap on the ground in front of him ---------- */
+  const PO = window.SniperPounce;
+  // A stretch where the whole of it fits: level enough where he starts and lands, nothing in between that he could hit, room over his head. Straight ahead if possible, otherwise the smallest turn that works.
+  function room() {
+    let best = null, least = 9; const p = c.pos, near = D.ref + 6, S = PO.end; for (const back of [0, 12, -12, 25, -25]) { for (const turn of [0, .3, -.3, .6, -.6, 1, -1, 1.4, -1.4, 1.9, -1.9, 2.5, -2.5, 3.14]) {
+      const h = c.head + turn, f = frame(p.x - Math.cos(h) * back, p.z + Math.sin(h) * back, h, near, D.ref - 6), A = stand(f, -14, 14, 3.4, .35), B = A && stand(f, S - 14, S + 15, 3.4, .35); if (!B || Math.abs(B.y - A.y) > 16) continue;
+      const line = x => x < 22 ? A.y + A.k * x : x > S - 16 ? B.y + B.k * (x - S) : A.y + A.k * 22 + (B.y - B.k * 16 - A.y - A.k * 22) * (x - 22) / (S - 38); let ok = true;
+      for (let x = -24; x <= S + 26 && ok; x += 5) for (const z of [-7, 0, 7]) { const d = f.h(x, z) - line(x); if (d > 5 || d < (x > 24 && x < S - 16 ? -14 : -5)) ok = false; }
+      if (!ok || PO.spots.some(([x, z]) => { const y = f.h(x, z); return [[3, 0], [-2, 0], [1, 1.8], [1, -1.8]].some(([a, b]) => Math.abs(f.h(x + a, z + b) - y) > 2.4); }) || !free(f, -20, S + 26, line)) continue;
+      for (let x = 10; x <= S + 20 && ok; x += 6) for (const u of [36, 46]) if (floor.solid(f.to(x, 0)[0], line(x) + u, f.to(x, 0)[1])) ok = false;
+      const m = ok && floor.march(f.X, f.Z, Math.cos(h), -Math.sin(h), S + 20, A.y); if (!ok || m.k) continue;
+      const [tx, tz] = f.to(S), l = { kind: 'pounce', x: f.X, z: f.Z, head: wrap(h), tx, tz, end: S, off: 0, H: 0, y: A.y, hi: Math.max(A.y, B.y) + 6, lo: Math.min(A.y, B.y) - 6, ya: A.y, yb: B.y, k0: A.k, k1: B.k }; if (!reachable(l)) continue;
+      let bad = Math.max(0, Math.abs(A.k) - .16) * 10 + Math.max(0, Math.abs(B.k) - .2) * 6; for (let x = -56; x < -20; x += 6) for (const z of [-16, -8, 0, 8, 16]) if (Math.abs(z) < 4 - x * .25 && f.h(x, z) > line(x) + 3) bad += .15;   // best on gentle ground with room for the tail behind him
+      if (bad < least) { least = bad; best = l; } if (!bad) return l; } if (least < .7) break; }
+    return best;
+  }
+  let wish = 0; const calm = () => !c.act && c.speed < 5 && Math.abs(c.p.hy - Cat.REST.hy) + Math.abs(c.p.cy - Cat.REST.cy) < 2;
+  // He gets up first if he is lying or sitting. False = busy. With no room anywhere around him he only winds up (ACTS.pounce).
+  X.pounce = () => { if (go || clip && !clip.free || rim || c.air) return false; wish = 4; if (c.act) D.rise(); return true; };
+  const wished = (dt, want) => { if (D.rolling()) return; wish = Math.hypot(want.x, want.z) > .15 || c.act && c.act.k !== 'getup' ? 0 : Math.max(0, wish - dt); if (!wish || !calm()) return; wish = 0; const l = room(); if (l && X.take(l)) return; c.play('pounce'); };
+  // Sent somewhere else while he pounces: before the leap he simply stops winding up, after it he goes as soon as he has his balance.
+  const LEAP = [1.42, 2.62], drop = K => { const l = K.l, t = K.t, y = i => c.I[i], paw = {}; for (const n in c.foot) { let q = null; for (const k of K.C.paws[n]) if (!k.from && (!q || k.t <= t)) q = k; paw[n] = q; } const s = ((paw.LF.x + paw.RF.x) / 2 - 11.8 + (paw.LH.x + paw.RH.x) / 2 + 13.2) / 2, [x, z] = K.f.to(s);
+    Object.assign(c, { head: l.head, headAt: l.head, speed: 0, omega: 0, spin: 0, gw: 0, push: 0, tail: null, act: null, air: null }); D.ref = floor.at(x, z, l.hi).y; c.pos.set(x, 0, z); c.p = { ...Cat.REST, hy: Math.min(0, bones.p[y('Hips')].y - D.ref - c.h0[y('Hips')].y), cy: Math.min(0, bones.p[y('Spine_6')].y - D.ref - c.t0[y('Spine_6')].y) }; for (const k in c.vel) c.vel[k] = 0;
+    for (const n in c.foot) put(c.foot[n], ...K.f.to(paw[n].x, paw[n].z), l.hi); trail(); K.free = true; K.tf = t; ended = c.time; };
 
   function lineUp(dt, want) {
     const l = go.l, dx = l.x - c.pos.x, dz = l.z - c.pos.z, d = Math.hypot(dx, dz), h = wrap(l.head - c.head); go.t += dt; work(Math.max(8, dt * 400), dt);
@@ -94,12 +119,14 @@ function makeMoves(THREE, Cat, J, M, floor, D) {
   }
   let ended = -9;   // when the last one ended: right after it he needs no long wind-up
   function begin() { const l = go.l, at = E.T.of((c.time - ended < 1.2 ? SOON : START)[l.kind]); go = null; near = null; sv = 0; clip = Object.assign(E, { vo: 0, free: false, t: at, t0: at, from: { v: Float32Array.from(X.v), p: bones.p.map(q => q.clone()), r: bones.r.map(q => q.clone()) }, out2: false, q: new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), l.head) }); X.last = l.kind; c.act = null; c.speed = 0; }
+  const trail = () => { c.tail = []; for (let k = 1; k <= 12; k++) c.tail.push(bones.p[c.I['Tail_' + String(k).padStart(2, '0')]].clone()); c.tail.push(c.tail[11].clone().multiplyScalar(2).sub(c.tail[10])); c.tv = c.tail.map(() => new V3()); c.tp = null; c.ride = false; };   // the tail goes on from where it is
   // Shows the finished frames, fading from the walk into them and back.
   const P = new V3(), Q = new THREE.Quaternion();
   function play(dt) {
     const K = clip, l = K.l, top = K.T.of((K.out.ready - 2) / K.fps); work(Math.max(8, dt * 400), dt); K.t = Math.min(K.t + dt, K.made ? 99 : top); const t = K.t; D.inp = { speed: 0, turn: 0 };
+    if (K.cut && !K.out2 && (t < LEAP[0] || t > LEAP[1])) { drop(K); return false; }
     if (t >= (K.vo && K.made ? K.T.of(K.last - (K.C.flight ? .3 : .22)) : K.dur - FADE) && !K.out2) { K.out2 = true; K.tf = t; ended = c.time; Object.assign(c, { head: l.head, headAt: l.head, speed: 0, omega: 0, spin: 0, gw: 0, push: 0, tail: null, act: null, air: null }); c.p = { ...Cat.REST }; for (const k in c.vel) c.vel[k] = 0; D.ref = l.yb; c.pos.set(l.tx, 0, l.tz); D.ref = floor.at(l.tx, l.tz, l.yb + 6).y;
-      c.tail = []; for (let k = 1; k <= 12; k++) c.tail.push(bones.p[c.I['Tail_' + String(k).padStart(2, '0')]].clone()); c.tail.push(c.tail[11].clone().multiplyScalar(2).sub(c.tail[10])); c.tv = c.tail.map(() => new V3()); c.tp = null; c.ride = false;   // the tail goes on from where it is
+      trail();
       for (const n in c.foot) { const q = K.C.paws[n], z = q[q.length - 1]; put(c.foot[n], ...K.f.to(z.x, z.z), l.yb + 6); } c.gh = (c.foot.LH.gy + c.foot.RH.gy) / 2; c.gc = (c.foot.LF.gy + c.foot.RF.gy) / 2; }
     if (K.out2 && K.vo) { K.free = true; c.speed = K.vo; c.gw = .6; c.phase = 0; return false; }   // drive.js moves him from here on, show() fades the rest of this out
     if (K.out2) { c.update(dt || 1e-4, {}); X.show(); if (t >= K.dur) { clip = null; return true; } } else c.time += dt;
@@ -146,6 +173,7 @@ function makeMoves(THREE, Cat, J, M, floor, D) {
 
   /* ---------- one frame ---------- */
   X.step = (dt, want) => {
+    if (wish) wished(dt, want);
     if (clip && clip.free) { if ((clip.t += dt) >= clip.tf + FADE) clip = null; } else if (clip && play(dt)) return true; if (go && lineUp(dt, want)) return true; if (rim && cross(dt, want)) return true;
     // Near a ledge he could use, work the movement out ahead of time so it is ready when jump is pressed.
     if (!c.air && !c.act && !want.rail && !want.hold && (look -= dt) < 0) { look = .12; const m = floor.march(c.pos.x, c.pos.z, Math.cos(c.head), -Math.sin(c.head), 62, D.ref); if (m.k && c.speed < 150) { if (!near || !reachable(near) || Math.abs(wrap(near.head - c.head)) > .8 || Math.hypot(near.x - c.pos.x, near.z - c.pos.z) > 70) near = find(75, [[0], [.25], [-.25]][glance = (glance + 1) % 3]); } else near = null; if (near && !(E && same(E.l, near))) start(near); else if (near) near = E.l; }
