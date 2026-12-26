@@ -106,16 +106,25 @@ canvas.addEventListener('pointermove', e => { const o = pts.get(e.pointerId); if
 for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => { pts.delete(e.pointerId); pinch = 0; if (tap && t === 'pointerup' && !paused) click(e.clientX, e.clientY, e.timeStamp); tap = null; });
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(clamp(e.deltaY, -120, 120) * .0014)); }, { passive: false }); canvas.addEventListener('contextmenu', e => e.preventDefault());
 
+/* ---------- controller (gamepad.js) ---------- */
+const pad = makePad({
+  paused: () => paused, pause, step, back, side: h => { if ($('#settings').hidden) return; const t = h < 0 ? 'general' : 'controls'; tab(t); $(`[data-t=${t}]`).focus(); },
+  touched: () => { idle = 0; }, zoom, act, next: () => act(TURN[turn++ % TURN.length]),
+  look: (x, y, dt) => { const k = SPEEDS[speed][1] * dt; C.yaw -= x * 2.6 * k; C.pitch = clamp(C.pitch + y * 1.7 * k * (on.invert ? -1 : 1), -.12, 1.35); C.hand = 1.6; C.yawV = 0; },
+  behind: () => { C.yaw = cat.head; C.pitch = .21; C.hand = 0; C.yawV = 0; },
+  jump: () => { path.stop(); if (false) return; if (cat.act) drive.rise(); else drive.jump(); },
+});
+
 /* ---------- one step ---------- */
 const want = { x: 0, z: 0, run: false, sneak: false };
 const tick = dt => {
-  want.x = want.z = 0; want.run = want.sneak = false; const led = !!path.goal; if (led) path.steer(want, dt); else { want.rail = null; want.hold = false; }
+  want.x = want.z = 0; want.run = want.sneak = false; if (pad.move && path.goal) path.stop(); const led = !!path.goal; if (led) path.steer(want, dt); else { want.rail = null; want.hold = false; } const walked = pad.move; if (walked) pad.steer(want, C.yaw);
   if (path.end && path.goal && (path.end.x !== ring.at.x || path.end.z !== ring.at.z)) Object.assign(ring.at, { x: path.end.x, y: path.end.y, z: path.end.z }); ring.tick(dt, !!path.goal);
   drive.step(dt, want);
-  const go = led && (cat.speed > 8 || drive.moves.busy); idle = led || cat.act || cat.air || drive.moves.busy ? 0 : idle + dt; if (idle > 14 && !drive.inp.peer) act('sit');
+  const go = (led || walked) && (cat.speed > 8 || drive.moves.busy); idle = led || walked || cat.act || cat.air || drive.moves.busy ? 0 : idle + dt; if (idle > 14 && !drive.inp.peer) act('sit');
   // The camera eases round behind him as he moves. After a drag it holds the player's angle a moment first, or for good with "Keep my camera angle".
   if (!pts.size) C.hand = Math.max(0, C.hand - dt); if (on.orbit || C.hand || pts.size) C.yawV = 0; else {
-    const off = wrap(cat.head - C.yaw), to = go && Math.abs(off) < 2.2 ? off * .7 * (.25 + .9 * Math.min(1, cat.speed / 120)) : 0;
+    const off = wrap(cat.head - C.yaw), to = go && Math.abs(off) < 2.2 ? off * .7 * (.25 + .9 * Math.min(1, cat.speed / 120)) * (walked ? .4 : 1) : 0;
     C.yawV += (to - C.yawV) * ease(5, dt); C.yaw += C.yawV * dt; // the turn speeds up and dies away, never jerks
     if (go) C.pitch += ((.21 - .03 * C.run) - C.pitch) * ease(1.5, dt);
   }
@@ -148,14 +157,14 @@ const size = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = inn
 let last = 0, due = 0, count = 0, since = 0;
 const loop = ms => {
   if (on.cap) { if (ms < due - 4) return; due = ms - due > 33 ? ms + 1000 / 30 : due + 1000 / 30; }
-  const dt = clamp((ms - last) / 1000, 0, .05); last = ms; if (!paused) { clock += dt; tick(dt); } follow(paused ? 0 : dt); draw(paused ? 0 : dt); count++;
+  const dt = clamp((ms - last) / 1000, 0, .05); last = ms; pad.frame(dt); if (!paused) { clock += dt; tick(dt); } follow(paused ? 0 : dt); draw(paused ? 0 : dt); count++;
   if (ms - since >= 1000) { const f = Math.round(count * 1000 / (ms - since)), ok = ms - since < 2000; if (since && ok) { $('#fps').textContent = `${f} frames per second` + `, ${canvas.width} × ${canvas.height}` + (grade.scale > 1 ? `, drawn at ${grade.scale}×` : ''); if (!paused) pace(f); } count = 0; since = ms; }
 };
 await say('Letting the light in…');
 size(); apply(); home(); path.warm(); drive.moves.warm(); // set up the jumps while the page loads, not on the first press
 tick(.016); follow(.016); r.shadowMap.needsUpdate = true; draw();
 $('#msg').hidden = true; hint.textContent = HINT; canvas.focus();
-window.GAME = { THREE, K, land, stones, moss, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, Q, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
+window.GAME = { pad, THREE, K, land, stones, moss, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, Q, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
 if (!window.HOLD) r.setAnimationLoop(loop);
 };
 start().catch(e => { console.error(e); $('#msg').hidden = false; $('#msg').textContent = 'The forest could not be built: ' + e.message; });
