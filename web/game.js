@@ -17,6 +17,7 @@ const ground = add(land.near(), shade.mat('ground', { baked: 1, normal: 'vec3 fn
 const far = add(land.far(), shade.mat('ground', { flat: 1, double: 1 }), false), rocks = add(K.geo(stones.rocks), shade.mat('rock', { flat: 1, baked: 1 })), stone = add(K.geo(stones.masonry), shade.mat('stone', { flat: 1, baked: 1 })), wood = add(K.geo(stones.wood), shade.mat('wood', { flat: 1, double: 1, baked: 1 }));
 await say('Growing the forest…');
 const wild = makeWild(THREE, K, land, shade, stones); scene.add(wild.group);
+const moss = makeMoss(THREE, K, land, shade, wild); scene.add(moss.group);
 await say('Filling the stream…');
 const air = makeAir(THREE, K, land, shade, stones, wild); scene.add(air.group);
 const solid = [ground, rocks, stone, wood, wild.bark], lightOk = shade.useLight(window.FOREST_LIGHT ? Uint8Array.from(atob(window.FOREST_LIGHT), c => c.charCodeAt(0)) : null, solid); if (!lightOk) console.warn('light.js does not match the scene: plain sky light is used. Run bake/run.js.');
@@ -154,7 +155,7 @@ await say('Letting the light in…');
 size(); apply(); home(); path.warm(); drive.moves.warm(); // set up the jumps while the page loads, not on the first press
 tick(.016); follow(.016); r.shadowMap.needsUpdate = true; draw();
 $('#msg').hidden = true; hint.textContent = HINT; canvas.focus();
-window.GAME = { THREE, K, land, stones, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, Q, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
+window.GAME = { THREE, K, land, stones, moss, cat, drive, floor, C, tick, follow, draw, loop, cam, r, look, wild, air, grade, scene, shade, sun, Q, solid, far, lightOk, on, path, ring, click, apply, size, home, pause, setClock: t => { clock = t; } };
 if (!window.HOLD) r.setAnimationLoop(loop);
 };
 start().catch(e => { console.error(e); $('#msg').hidden = false; $('#msg').textContent = 'The forest could not be built: ' + e.message; });

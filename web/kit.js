@@ -58,7 +58,13 @@ function makeKit(THREE) {
   const solidHull = (P, x0, x1, z0, z1) => enter({ span: (a, b) => { let lo = -1e9, hi = 1e9; for (const [nx, ny, nz, w] of P) { const s = w - nx * a - nz * b; if (Math.abs(ny) < 1e-6) { if (s < 0) return null; } else if (ny > 0) hi = Math.min(hi, s / ny); else lo = Math.max(lo, s / ny); if (lo > hi) return null; } return [lo, hi]; } }, x0, x1, z0, z1);
 
   /* ---------- rock: a ball cut by planes, so it has large flat faces ---------- */
+  // Every face is broken into more facets: a point on each edge and one in the middle, pushed in or out by noise of where it is,
+  // so the two faces sharing an edge move it alike and no crack opens. Collisions keep the plain plane-cut shape.
+  K.rocks = [];   // what moss.js grows on: every face of every rock, as triangles with their normal
+  const lump = a => noise(a[0] * 5.3 + a[1] * 3.1 + 11, a[2] * 5.3 - a[1] * 4.7 + 3);
   K.rock = (B, R, x, y, z, sx, sy, sz, o = {}) => {
+    const fine = !o.ghost, amp = Math.min(.24, .24 * Math.min(sx, sy, sz)), rec = { x, y, z, sx, sy, sz, walk: o.walk, faces: [] }; if (fine) K.rocks.push(rec);
+    const push = a => { const d = [(a[0] - x) / (sx * sx), (a[1] - y) / (sy * sy), (a[2] - z) / (sz * sz)], l = Math.hypot(...d) || 1, k = amp * (lump(a) - .58) / l; return [a[0] + d[0] * k, a[1] + (o.top ? 0 : d[1] * k), a[2] + d[2] * k]; };
     const n = o.n || 13, ry = R() * 6.28, col = o.col, P = []; const tilt = o.tilt || .28;
     for (let i = 0; i < n; i++) { const h = 1 - 2 * (i + .5) / n, a = i * 2.39996 + ry, s = Math.sqrt(1 - h * h), d = [Math.cos(a) * s + R.r(-tilt, tilt), h + R.r(-.2, .2), Math.sin(a) * s + R.r(-tilt, tilt)], l = Math.hypot(...d); P.push([d[0] / l, d[1] / l, d[2] / l, R.r(.74, .98)]); }
     if (o.top) P[0] = [0, 1, 0, o.top];   // a block with a level top
@@ -70,9 +76,14 @@ function makeKit(THREE) {
       if (q.length < 3) return;
       const W = q.map(a => [x + a[0] * sx, y + a[1] * sy, z + a[2] * sz]); let k = R.r(.93, 1.07), base = o.moss && p[1] > o.moss ? o.mossCol : col;
       const C = W.map(a => { box[0] = Math.min(box[0], a[0]); box[1] = Math.max(box[1], a[0]); box[2] = Math.min(box[2], a[2]); box[3] = Math.max(box[3], a[2]); const g = cy === undefined ? 1 : .55 + .45 * ss(0, .5 * sy + .15, a[1] - cy); return K.mul(base, k * g * (.92 + .1 * ss(-1, 1, (a[1] - y) / sy))); });
-      const m = [0, 1, 2].map(k => W.reduce((s, a) => s + a[k], 0) / W.length), mc = [0, 1, 2].map(k => C.reduce((s, a) => s + a[k], 0) / C.length * 1.03), im = K.vert(B, ...m, mc), i0 = W.map((a, t) => K.vert(B, ...a, C[t]))[0];
+      let m = [0, 1, 2].map(k => W.reduce((s, a) => s + a[k], 0) / W.length); const mc = [0, 1, 2].map(k => C.reduce((s, a) => s + a[k], 0) / C.length * 1.03);
+      if (fine) { const V = [], D = []; W.forEach((a, t) => { const s = (t + 1) % W.length, b = W[s]; V.push(a); D.push(C[t]); if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .09) return; const e = [0, 1, 2].map(k => (a[k] + b[k]) / 2), q = push(e); V.push(q); D.push(K.mul(K.mix(C[t], C[s], .5), .8 + .38 * lump([e[2] + 7, e[0], e[1]]))); });
+        if (!(o.top && i === 0)) m = push(m); W.length = 0; W.push(...V); C.length = 0; C.push(...D); }
+      const tone = fine ? .9 + .2 * lump([m[1], m[2] + 5, m[0]]) : 1, im = K.vert(B, ...m, K.mul(mc, tone)), i0 = W.map((a, t) => K.vert(B, ...a, C[t]))[0];
       const ax = W[0][0] - m[0], ay = W[0][1] - m[1], az = W[0][2] - m[2], bx = W[1][0] - m[0], by = W[1][1] - m[1], bz = W[1][2] - m[2], flip = (ay * bz - az * by) * p[0] / sx + (az * bx - ax * bz) * p[1] / sy + (ax * by - ay * bx) * p[2] / sz < 0;
-      for (let t = 0; t < W.length; t++) { const s = (t + 1) % W.length; flip ? B.i.push(im, i0 + s, i0 + t) : B.i.push(im, i0 + t, i0 + s); }
+      const face = { tris: [] }; if (fine) rec.faces.push(face);
+      for (let t = 0; t < W.length; t++) { const s = (t + 1) % W.length; flip ? B.i.push(im, i0 + s, i0 + t) : B.i.push(im, i0 + t, i0 + s); if (fine) face.tris.push([m, W[t], W[s]]); }
+      if (fine) { const n = [p[0] / sx, p[1] / sy, p[2] / sz], l = Math.hypot(...n); face.n = n.map(v => v / l); }
     });
     if (!o.ghost) solidHull(P.map(p => { const a = p[0] / sx, b = p[1] / sy, c = p[2] / sz; return [a, b, c, p[3] + a * x + b * y + c * z]; }), ...box);
   };
