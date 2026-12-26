@@ -138,7 +138,7 @@ class Cat {
     this.pw = goal ? Math.min(1, this.pw + dt / .9) : Math.max(0, this.pw - dt / (this.air || !a ? .25 : .6)); if (!this.pw) this.pk = null;
     this.solve(dt);
   }
-  poseWeight() { let w = ss(this.pw); if (this.pk === 'swipe' && this.act && this.act.k === 'swipe' && this.act.t > 1.1 && this.act.t < 2.7) w *= .84 + .16 * Math.cos((this.act.t - 1.1) * 10); return w; }
+  poseWeight() { return ss(this.pw); }
   /* blend every bone's local turn and offset from what the engine solved toward the pose fitted to the photo */
   applyPose(H) {
     const P = this.M.poses[this.pk], w = this.poseWeight(), R = this.R, X = this.P, par = this.par, hi = H.clone().invert(), helper = new Set(this.helpers.map(h => h[0]));
@@ -669,7 +669,7 @@ Cat.ACTS = {
   /* down into the bow, hold, push the chest up over the paws, step them back, then lean forward and round the back */
   stretch: { still: 1, dur: 5.8, rate: 5, pose: t => t < 3 ? STRETCH : t < 3.55 ? { ...STRETCH, hx: 1, hy: 2, cy: -4.5, flex: 0, nk: -14, tb: 30, ...both('Fx', 10), ...both('Ff', 0) } : t < 5.2 ? { hx: 4, hy: 1.5, cy: 1.5, flex: 34, nk: -8, hd: -8, tb: -50, tc: 70, ...both('Fx', 1), ...both('Hx', 1), lid: .7 } : {} },
   groom: { still: 1, dur: 7.5, next: 'sit', rate: 7, pose: t => { const s = Math.sin(t * 9.5), up = t > .3 && t < 6.7, dn = t > .55 && t < 6.9; return { ...(up ? GROOM : SIT), ...(dn ? { nk: GROOM.nk + 2 * s, hd: GROOM.hd + 4 * s, hyaw: GROOM.hyaw, hroll: GROOM.hroll, lid: .6, squint: .4, jy: 10 + 4 * s, tongue: 1.35 + .6 * s, tUp: .4 * s } : { nk: 10, hd: 0, hyaw: 0, hroll: 0, lid: .2 }) }; } },
-  swipe: { still: 1, dur: 3.4, rate: 11, pose: t => { const k = (t - .7) % .62, hit = t > .7 && t < 2.6, h = hit && k < .2; return { hy: -4, cy: -1.5, hx: -1.5, flex: 6, nk: 4, hd: -2, hyaw: 6, tb: -14, tc: 40, ts: 30 * Math.sin(t * 6), ear: .1, browDown: .5, wide: .7, ...(h ? { jy: 7, snarl: .35 } : {}), ...both('Hf', .25), ...(t > .4 && t < 2.7 ? { RFb: .0, RFy: h ? 27 : 23, RFx: h ? 21 : 15, RFz: h ? 2 : 3, RFc: h ? -.25 : .7 } : {}) }; } },
+  swipe: { still: 1, dur: 2, rate: 8, pose: t => ({ hy: -4, cy: -1.5, hx: -1.5, flex: 6, nk: 4, hd: -2, hyaw: 6, tb: -14, tc: 40, ts: 30 * Math.sin(t * 6), ear: .1, browDown: .5, wide: .7, ...both('Hf', .25) }) },   // only where there is no room for the real one (swipe.js, played by moves.js): he crouches and watches
   pounce: { still: 1, dur: 2.2, rate: 8, pose: (t, c, o) => { const w = Math.sin(t * 15) * ss((t - .8) * 2) * ss((2.2 - t) * 4); return { hy: .5, cy: -14.5, hx: -2, hz: .9 * w, roll: 3 * w, side: 5 * w, yaw: 2 * w, flex: -10, nk: 6, hd: 4, tb: -48, tc: 34, ts: 38 * Math.sin(t * 7), ear: .05, lid: 0, browDown: .55, wide: .7, ...both('Hf', .2), ...both('Hx', 1), ...both('Fx', 8), ...both('Ff', .7), LFo: .5, RFo: .5 }; } },
   clean: { still: 1, dur: 9.8, next: 'sit', rate: 7, pose: t => {
     const end = 9.8 - t, up = { nk: 4, hd: 0, hyaw: 24, hroll: 0 }, back = { tw: 0, tk: 0, ts: 0, ty: 0, tb: -20, tc: 10 }, left = {}; for (const n of WASH_LH) left[n] = SIT[n] || 0;

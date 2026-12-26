@@ -77,7 +77,7 @@ function player(cat, C, fix) {
   /* length and lean of the straight line from hip to chest for a given roundness */
   function body(t) {
     const p = Object.assign(cat.p, { }), b = C.body; for (const k of DIRECT) p[k] = at(b[k], t); for (const k in C.extra) p[k] = at(C.extra[k], t);
-    const e = fix ? fix(t) : [0, 0, 0], x = at(P.x, t) + e[0], y = at(P.y, t) + e[1], pt = at(b.pitch, t) + (e[2] || 0), len = 28.2 * (1 - Math.pow(p.flex / 95, 2) * .16), dy = len * Math.sin(pt * D); cat.pos.set(x, 0, 0);
+    const e = fix ? fix(t) : [0, 0, 0], x = at(P.x, t) + e[0], y = at(P.y, t) + e[1], pt = at(b.pitch, t) + (e[2] || 0), len = 28.2 * (1 - Math.pow(p.flex / 95, 2) * .16), dy = len * Math.sin(pt * D); cat.pos.set(x, 0, 0); if (e[3]) p.hz += e[3];
     p.hy = y - dy / 2 - cat.h0[I.Hips].y; p.cy = y + dy / 2 - cat.t0[I.Spine_6].y; p.breath = 1; p.stiff = 1.25;
     const load = k => k; p.fJ = 0; p.fK = 0; return p;
   }
@@ -92,9 +92,30 @@ function player(cat, C, fix) {
     const dt = last === null ? 0 : t - last; last = t; cat.time = t; body(t);
     for (const l in tracks) { const F = cat.foot[l], T = tracks[l], g = K => gauss(q => key(K, q), t, .008); F.mode = 'plant'; F.yaw = 0; let y = g(T.y), c = g(T.c); for (const [a, b, h] of T.hop) if (t > a && t < b) { const u = (t - a) / (b - a), k = Math.sin(Math.PI * Math.pow(u, .85)); y += h * k * k; c = Math.max(c, .6 * k * k); } F.pos.set(g(T.x), y, g(T.z)); F.curl = c; F.att = g(T.a); }
     for (const l in cat.foot) cat.foot[l].q = null;   // no speed cap here: bake() evens the legs out over time instead, which leaves no lag
-    cat.solve(dt); return cat;
+    cat.solve(dt); if (C.arm) { let on = 0; for (const l in C.arm) on = raised(cat, l, C.arm[l], t, at) || on; if (on) cat.help(); } return cat;
   }
   return { step, tracks, body, dur: C.dur, path: P, ground };
+}
+/* C.arm: a front leg raised to strike. The ordinary solver looks for the best leg anew at every moment; that serves a leg that stands or steps, but with the paw up beside the head it jumps from one answer to another.
+   Here all ten turns of the leg (shoulder blade, shoulder, elbow, wrist, toes) are found together: paw on its path, sole and toes facing as drawn, every joint inside its range, and otherwise as near as can be to
+   the leg drawn in `like` = [time, blade, shoulder bend, out, twist, elbow bend, twist, wrist bend, sideways, twist, toes]. The same answer wherever he starts from, so it cannot jump. n = how much it counts against the ordinary solver. */
+const ARM = [['blade', 7], ['f', 26, 0], ['a', 14, 0], ['t', 14, 0], ['f', 26, 1], ['t', 11, 1], ['f', 24, 2], ['a', 8, 2], ['t', 9, 2], ['f', 26, 3]];
+/* A.palm = { joint number in ARM: extra degrees }: lets forearm and wrist turn the pads further inward than a standing leg may */
+function raised(cat, l, A, t, at) {
+  const n = at(A.n, t); if (n < .001) return 0; const F = cat.foot[l], s = F.s, I = cat.I, D = Math.PI / 180, V = (x, y, z) => new THREE.Vector3(x, y, z), ch = cat.chainOf(F), is = F.id[0], Rc = cat.R[I.Spine_5], S = cat.P[is].clone(), ax = V(0, 0, 1), dir = K => V(...[1, 2, 3].map(i => at(K.map(k => [k[0], k[i]]), t))).normalize();
+  const goal = F.pos, sole = dir(A.sole), toes = dir(A.toes), like = ARM.map((_, i) => at(A.like.map(k => [k[0], k[i + 1]]), t)), old = [is, ...ch.map(j => j.i)].map((b, i) => cat.R[i ? ch[i - 1].p : I.Spine_5].clone().invert().multiply(cat.R[b]));
+  const range = (i, x) => { if (!i) return [-34, 24]; const [m, , j] = ARM[i], f = x[[1, 4, 6, 9][j]]; return j === 3 ? [-65, 100] : m === 'f' ? cat.bendRange(F, j, j ? 0 : x[2]) : wide(i, cat.room(ch[j], f)[m]); }, wide = (i, r) => { const e = A.palm && A.palm[i]; return e ? [r[0], r[1] + e] : r; };
+  const pose = x => { const R = [Rc.clone().multiply(new THREE.Quaternion().setFromAxisAngle(ax, x[0] * D))], P = [cat.h0[ch[0].i].clone().sub(cat.h0[is]).applyQuaternion(R[0]).add(S)], q = [{ f: x[1], a: x[2], t: x[3] }, { f: x[4], a: 0, t: x[5] }, { f: x[6], a: x[7], t: x[8] }, { f: x[9], a: 0, t: 0 }]; ch.forEach((j, i) => { R.push(R[i].clone().multiply(cat.turnTo(j, q[i], s))); if (i < 3) P.push(P[i].clone().addScaledVector(j.u.clone().applyQuaternion(R[i + 1]), j.len)); }); return { R, P }; };
+  const miss = x => { const { R, P } = pose(x), a = V(0, -1, 0).applyQuaternion(R[4]).sub(sole), b = V(1, 0, 0).applyQuaternion(R[4]).sub(toes), p = P[3].sub(goal); return [p.x * 6, p.y * 6, p.z * 6, a.x * 1.1, a.y * 1.1, a.z * 1.1, b.x * .6, b.y * .6, b.z * .6, ...x.map((v, i) => (v - like[i]) / ARM[i][1] * .8)]; };
+  /* damped least squares, only ever downhill; a joint that has come to its stop is left there and the others make up for it */
+  const hold = x => { for (let q = 0; q < 2; q++) x.forEach((v, i) => { const [a, b] = range(i, x); x[i] = Math.max(a, Math.min(b, v)); }); return x; }, sum = e => e.reduce((q, v) => q + v * v, 0);
+  const solve = (J, e, free, mu) => { const m = free.length, N = free.map((r, i) => [...free.map((c, j) => J[r].reduce((q, v, z) => q + v * J[c][z], 0) + (i === j ? mu : 0)), -J[r].reduce((q, v, z) => q + v * e[z], 0)]); for (let i = 0; i < m; i++) for (let r = 0; r < m; r++) if (r !== i) { const f = N[r][i] / N[i][i]; for (let c = i; c <= m; c++) N[r][c] -= f * N[i][c]; } return N.map((q, i) => q[m] / q[i]); };
+  let x = hold(like.slice()), e = miss(x), c0 = sum(e), mu = .02;
+  for (let k = 0; k < 40; k++) { const J = x.map((_, i) => { const y = x.slice(); y[i] += .1; return miss(y).map((v, m) => (v - e[m]) * 10); }), lim = x.map((_, i) => range(i, x)); let done = true;
+    for (let z = 0; z < 8; z++) { let free = x.map((_, i) => i), d; for (let w = 0; w < 5; w++) { d = solve(J, e, free, mu); const keep = free.filter((i, q) => !(d[q] > 0 && x[i] >= lim[i][1] - .01 || d[q] < 0 && x[i] <= lim[i][0] + .01)); if (keep.length === free.length) break; free = keep; }
+      const y = x.slice(); free.forEach((i, q) => { y[i] += d[q]; }); hold(y); const f = miss(y), c = sum(f); if (c < c0) { done = c0 - c < 1e-5; x = y; e = f; c0 = c; mu = Math.max(1e-4, mu * .3); break; } mu *= 5; }
+    if (done) break; }
+  const { R } = pose(x); let up = Rc; [is, ...ch.map(j => j.i)].forEach((b, i) => { const want = (i ? R[i - 1].clone().invert() : Rc.clone().invert()).multiply(R[i]), q = up.clone().multiply(old[i].clone().slerp(want, n)); cat.setBone(b, i ? cat.at(ch[i - 1].p, cat.h0[b]) : S, q); up = q; }); F.arm = x; F.armMiss = pose(x).P[3].distanceTo(goal) * n; return 1;
 }
 /* centre of mass: share of body weight carried by each bone */
 const MASS = { Hips: .13, Spine_1: .07, Spine_2: .08, Spine_3: .09, Spine_4: .1, Spine_5: .1, Spine_6: .05, Neck_2: .05, Head: .09, Tail_04: .012 }; for (const s of 'LR') for (const [k, w] of [['Humerus_', .03], ['Forearm_', .016], ['PawF_', .006], ['Femur_', .045], ['Tibia_', .018], ['PawH_', .01]]) MASS[k + s] = w;
@@ -118,6 +139,26 @@ function* carried(cat, C) {
     const w = [], I = []; for (let i = a; i < b; i++) { let L = 0, J = 0; ks.forEach((m, q) => { const [x, y] = X[i][q], [x1, y1] = X[i + 1][q]; L += MASS[m] * (x * y1 - y * x1) / h; J += MASS[m] * (x * x + y * y); }); w.push(L / J); I.push(J); }
     const L0 = w.reduce((x, y) => x + y, 0) / I.reduce((x, y) => x + 1 / y, 0); let d = 0, worst = 0; for (let i = a; i < b; i++) { const e = L0 / I[i - a] - w[i - a]; worst = Math.max(worst, Math.abs(e)); d += e * h * 180 / Math.PI * .8; N[i + 1][2] += d; }
     if (C.log) C.log.push([worst.toFixed(2), L0.toFixed(0)]); D = N;
+  }
+  if (C.keep) C.keep.D = D; return fix;
+}
+/* C.cop: for movements that keep paws on the ground. Drawn are the spot on the floor his weight presses on (x and z) and the height of his centre of mass; where the body has to be follows from that.
+   A body whose weight presses beside its centre tips away from that spot, and every leg, head or tail that is swung pushes back on the rest: both are in the sum. So he has to lean over to the other
+   front paw before one can leave the floor, a fast paw has to be held back by the body, and he falls onto it as far as he has let himself go. */
+function* balanced(cat, C) {
+  const h = 1 / 120, n = Math.round(C.dur / h), s = C.smooth, at = (K, t) => gauss(q => key(K, q), t, s), ks = Object.keys(MASS), wt = ks.map(k => MASS[k]), W = wt.reduce((a, b) => a + b, 0), g = 981; let D = C.start || null;
+  const fix = t => { if (!D) return [0, 0, 0, 0]; const i = Math.max(0, Math.min(n - .0001, t / h)), j = i | 0, k = i - j, p = D[Math.max(0, j - 1)], q = D[j], r = D[j + 1], w = D[Math.min(n, j + 2)]; return [0, 1, 2, 3].map(c => q[c] + .5 * k * (r[c] - p[c] + k * (2 * p[c] - 5 * q[c] + 4 * r[c] - w[c] + k * (3 * (q[c] - r[c]) + w[c] - p[c])))); };
+  const T = Array.from({ length: n + 1 }, (_, i) => i * h), Y = T.map(t => at(C.body.y, t)), px = T.map(t => at(C.cop.x, t)), pz = T.map(t => at(C.cop.z, t)), d2 = (a, i) => i < 1 || i >= n ? 0 : (a[i + 1] - 2 * a[i] + a[i - 1]) / h / h, G = Y.map((_, i) => g + d2(Y, i));
+  /* where the centre of mass has to be for the weight to press on p: X - (Y / G) X'' = p - turning */
+  const solve = (p, S) => { const a = Y.map((y, i) => y / G[i] / h / h), c = [], d = []; for (let i = 0; i <= n; i++) { const lo = i ? (i === n ? -2 : -1) * a[i] : 0, up = i < n ? (i ? -1 : -2) * a[i] : 0, m = 1 + 2 * a[i] - lo * (i ? c[i - 1] : 0); c.push(up / m); d.push((p[i] + S[i] - lo * (i ? d[i - 1] : 0)) / m); } for (let i = n - 1; i >= 0; i--) d[i] -= c[i] * d[i + 1]; return d; };
+  for (let k = 0; k < (C.rounds || 8); k++) {
+    const pl = player(cat, C, fix), O = [], M = [], c3 = []; for (let i = 0; i <= n; i++) { if (i % 16 === 15) yield 0; pl.step(T[i]); const c = [0, 0, 0], X = ks.map((m, q) => { const v = cat.P[cat.I[m]]; c[0] += v.x * wt[q] / W; c[1] += v.y * wt[q] / W; c[2] += v.z * wt[q] / W; return [v.x, v.y, v.z]; }); O.push(fix(T[i])); M.push(X); c3.push(c); }
+    /* turning of head, legs, tail and trunk about his centre, looked at from the side (z) and from the front (x) */
+    const Lz = [], Lx = []; for (let i = 0; i <= n; i++) { const a = Math.max(0, i - 1), b = Math.min(n, i + 1), dt = (b - a) * h; let z = 0, x = 0; ks.forEach((_, q) => { const v = [0, 1, 2].map(e => ((M[b][q][e] - c3[b][e]) - (M[a][q][e] - c3[a][e])) / dt), r = [0, 1, 2].map(e => M[i][q][e] - c3[i][e]); z += wt[q] / W * (r[0] * v[1] - r[1] * v[0]); x += wt[q] / W * (r[1] * v[2] - r[2] * v[1]); }); Lz.push(z); Lx.push(x); }
+    const soft = A => A.map((_, i) => { let x = 0, w = 0; for (let j = -7; j <= 7; j++) { const e = Math.exp(-j * j / 18); x += A[Math.max(0, Math.min(n, i + j))] * e; w += e; } return x / w; }), sz = soft(Lz), sx = soft(Lx), rate = (A, i) => i && i < n ? (A[i + 1] - A[i - 1]) / 2 / h : 0;
+    const X = solve(px, T.map((_, i) => -rate(sz, i) / G[i])), Z = solve(pz, T.map((_, i) => rate(sx, i) / G[i])); let worst = 0;
+    D = O.map((o, i) => { const e = [X[i] - c3[i][0], Y[i] - c3[i][1], Z[i] - c3[i][2]]; worst = Math.max(worst, Math.hypot(...e)); return [o[0] + e[0], o[1] + e[1], 0, o[3] + e[2]]; });
+    if (C.log) C.log.push(worst.toFixed(3));
   }
   if (C.keep) C.keep.D = D; return fix;
 }
@@ -153,7 +194,7 @@ function relaxer(cat, rounds = RELAX.rounds) {
 function bend(P, A, B, C, E) { const ux = P[B] - P[A], uy = P[B + 1] - P[A + 1], uz = P[B + 2] - P[A + 2], cx = P[C] - P[A], cy = P[C + 1] - P[A + 1], cz = P[C + 2] - P[A + 2], ex = P[E] - P[A], ey = P[E + 1] - P[A + 1], ez = P[E + 2] - P[A + 2], px = uy * cz - uz * cy, py = uz * cx - ux * cz, pz = ux * cy - uy * cx, qx = uy * ez - uz * ey, qy = uz * ex - ux * ez, qz = ux * ey - uy * ex; return Math.PI - Math.acos(Math.max(-1, Math.min(1, (px * qx + py * qy + pz * qz) / (Math.sqrt((px * px + py * py + pz * pz) * (qx * qx + qy * qy + qz * qz)) || 1)))); }
 /* the finished movement at fps frames a second: { v: skin points, p, r: bones }. A paw in the air swings through its joint angles evenly; a paw on the ground stays exactly where it stands. */
 function* bake(cat, C, fps) {
-  const SUB = C.fast ? 2 : 4, H = fps * SUB, n = Math.round(C.dur * H), pl = player(cat, C, yield* (C.whole ? carried : trueArc)(cat, C)), I = cat.I, con = contacts(C), W = C.legs || .026, even = cat.even || (cat.even = relaxer(cat)), chain = {}, raw = [], out = C.out || []; out.ready = 0;
+  const SUB = C.fast ? 2 : 4, H = fps * SUB, n = Math.round(C.dur * H), pl = player(cat, C, yield* (C.cop ? balanced : C.whole ? carried : trueArc)(cat, C)), I = cat.I, con = contacts(C), W = C.legs || .026, even = cat.even || (cat.even = relaxer(cat)), chain = {}, raw = [], out = C.out || []; out.ready = 0;
   /* the evening-out is blended over neighbouring frames, so no fold can snap open; then every point rests on what is really under it. out.ready = how many frames are done */
   const G = [.06, .24, .4, .24, .06], finish = i => { const real = pl.ground, v = out[i].v; for (let j = 0; j < 5; j++) { const w = out[Math.max(0, Math.min(out.length - 1, i + j - 2))].w, g = G[j]; for (let k = 0; k < v.length; k++) v[k] += w[k] * g; } for (let k = 0; k < v.length; k += 3) { const g = real(v[k], v[k + 2]) - .25; if (v[k + 1] < g && v[k + 1] > g - 1.2) v[k + 1] = g; } out.ready = i + 1; if (i > 2) out[i - 3].w = out[i - 3].w && null; };
   for (const l in con) { const id = cat.foot[l].id; chain[l] = cat.foot[l].F ? id.map((b, i) => [b, i ? id[i - 1] : I.Spine_5]) : id.slice(1).map((b, i) => [b, i ? id[i] : I.Hips]); }
@@ -233,5 +274,5 @@ function timing(C) {
   const at = s => { let a = 0, b = N; if (s <= 0) return 0; if (s >= T[N]) return C.dur; while (b - a > 1) { const m = (a + b) >> 1; T[m] <= s ? a = m : b = m; } return h * (a + (s - T[a]) / (T[b] - T[a])); };
   return { at, of, rate: r, dur: T[N] };
 }
-return { MASS, path, climb, letdown, timing, fit, relaxer, CLIP, DOWN, TAIL, player, key, LEDGE, contacts, bake, centre };
+return { MASS, path, climb, letdown, timing, fit, relaxer, CLIP, DOWN, TAIL, player, key, LEDGE, contacts, bake, centre, balanced, raised };
 });
